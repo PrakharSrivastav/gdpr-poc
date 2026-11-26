@@ -1,0 +1,2 @@
+# table.column | reason it holds no personal data and needs no domain
+schema_migration.version | file name of an applied migration, written by scripts/migrate.sh

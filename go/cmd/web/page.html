@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Data protection by design: five gaps</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --bg:#fff; --fg:#1a1a1a; --muted:#555; --line:#c8c8c8; --box:#f4f4f4; --accent:#1f4e99; --accent-fg:#fff; --error:#a40000; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#141414; --fg:#e8e8e8; --muted:#b0b0b0; --line:#444; --box:#1f1f1f; --accent:#8ab4f8; --accent-fg:#101010; --error:#ff8a80; }
+  }
+  body { margin:0 auto; max-width:60rem; padding:1rem; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
+  a { color:var(--accent); }
+  button { font:inherit; padding:.4rem .9rem; border:1px solid var(--line); border-radius:4px; background:var(--box); color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+  button:disabled { opacity:.5; cursor:default; }
+  button[aria-current="step"] { outline:2px solid var(--accent); font-weight:bold; }
+  nav ol { display:flex; flex-wrap:wrap; gap:.5rem; padding:0; list-style:none; }
+  .law { border-left:3px solid var(--line); padding-left:.75rem; }
+  .actions, .pager { display:flex; flex-wrap:wrap; gap:.75rem; align-items:flex-start; margin:1rem 0; }
+  .action { display:flex; flex-direction:column; align-items:flex-start; max-width:18rem; }
+  .hint, .reason { font-size:.85rem; color:var(--muted); }
+  .block { margin:1rem 0; }
+  .block h3 { font-size:.95rem; margin:0 0 .25rem; }
+  pre { overflow-x:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:0; padding:.75rem; background:var(--box); border:1px solid var(--line); border-radius:4px; font-size:.85rem; }
+  .block.error h3 { color:var(--error); }
+  .block.error pre { border-color:var(--error); }
+  #status { min-height:1.5em; }
+  footer { margin-top:2rem; border-top:1px solid var(--line); font-size:.85rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Data protection by design: five gaps</h1>
+  <p>An invented field-service app with made-up data. Each output below is produced when you press the button.</p>
+  <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/25/adopted">Article 25(1) of the GDPR, data protection by design</a>, excerpt: "implement appropriate technical and organisational measures, such as pseudonymisation"</p>
+</header>
+
+<nav aria-label="Gaps">
+  <ol>
+    <li><button type="button" data-step="1">1<span id="done-1" hidden> done</span></button></li>
+    <li><button type="button" data-step="2">2<span id="done-2" hidden> done</span></button></li>
+    <li><button type="button" data-step="3">3</button></li>
+    <li><button type="button" data-step="4">4</button></li>
+    <li><button type="button" data-step="5">5</button></li>
+  </ol>
+</nav>
+<p id="status" role="status" aria-live="polite"></p>
+
+<main>
+  <section class="gap" data-gap="1">
+    <h2>Gap 1: We store too much about the signed-in user</h2>
+    <p>Every work order copies the e-mail and IP address of the user who created it. The record already names the user by id, the e-mail is on the user's own record, and nothing in this app reads the IP address. The columns are marked, so the column check is green: a mark says what a column holds, not whether it should exist. The two copies were added on purpose for this demo.</p>
+    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/5/adopted">Article 5(1)(c)</a>, excerpt: "adequate, relevant and limited to what is necessary in relation to the purposes for which they are processed"</p>
+    <div class="actions">
+      <div class="action">
+        <button type="button" data-action="about" disabled>Show what we store about users</button>
+      </div>
+      <div class="action">
+        <button type="button" data-action="minimise" class="primary" disabled>Run the cleanup job</button>
+      </div>
+      <div class="action">
+        <button type="button" data-action="userref" data-need="minimised" disabled>Try to store an e-mail as the user</button>
+        <span class="reason"></span>
+      </div>
+    </div>
+    <p><strong>Still not covered:</strong> Deciding whether a column is necessary stays a human task; nothing here finds the next unneeded copy. The old values leave the table file, but the database's change log and earlier backups can still hold them.</p>
+    <div class="output"></div>
+  </section>
+
+  <section class="gap" data-gap="2" hidden>
+    <h2>Gap 2: Contact data is unprotected</h2>
+    <p>Anyone who can read the tables reads e-mail addresses, phone numbers, home addresses and national ids as plain text. One column is even named "encrypted" and is not.</p>
+    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/32/adopted">Article 32(1)(a)</a>, excerpt: "the pseudonymisation and encryption of personal data"</p>
+    <div class="actions">
+      <div class="action">
+        <button type="button" data-action="prove" disabled>Try to read the data in clear</button>
+        <span class="hint">Reads every row with the application's database login</span>
+      </div>
+      <div class="action">
+        <button type="button" data-action="protect" data-need="minimised" class="primary" disabled>Run the encryption job</button>
+        <span class="reason"></span>
+      </div>
+      <div class="action">
+        <button type="button" data-action="masked" data-need="protected" disabled>List contacts (masked)</button>
+        <span class="reason"></span>
+      </div>
+      <div class="action">
+        <button type="button" data-action="reveal" data-need="protected" disabled>Reveal one phone number</button>
+        <span class="reason"></span>
+      </div>
+      <div class="action">
+        <button type="button" data-action="refusals" data-need="protected" disabled>Try forbidden writes and the wrong key</button>
+        <span class="reason"></span>
+      </div>
+    </div>
+    <p><strong>Still not covered:</strong> Names, free text and JSON are not encrypted. The local key service does not check who calls it: whoever reaches it can decrypt without an audit line. There is no sign-in and no rule for who may reveal. The database's change log, its server log and earlier backups can still hold clear values. You cannot search by e-mail or phone.</p>
+    <div class="output"></div>
+  </section>
+
+  <section class="gap" data-gap="3" hidden>
+    <h2>Gap 3: E-mail and IP addresses end up in logs</h2>
+    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/25/adopted">Article 25(2)</a>, excerpt: "only personal data which are necessary for each specific purpose of the processing are processed"</p>
+    <p>Not built yet.</p>
+  </section>
+
+  <section class="gap" data-gap="4" hidden>
+    <h2>Gap 4: Nothing deletes a person's data</h2>
+    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/5/adopted">Article 5(1)(e)</a>, excerpt: "kept in a form which permits identification of data subjects for no longer than is necessary"</p>
+    <p>Not built yet.</p>
+  </section>
+
+  <section class="gap" data-gap="5" hidden>
+    <h2>Gap 5: There is no proof of what was decided</h2>
+    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/5/adopted">Article 5(2)</a>, excerpt: "The controller shall be responsible for, and be able to demonstrate compliance with, paragraph 1"</p>
+    <p>Not built yet.</p>
+  </section>
+</main>
+
+<div class="pager">
+  <button type="button" id="back">Back</button>
+  <button type="button" id="next">Next gap</button>
+</div>
+
+<footer>
+  <p>Law excerpts from the UK National Archives copy of Regulation (EU) 2016/679 as originally adopted in the EU.</p>
+  <p>To start again, run: make demo</p>
+</footer>
+
+<script>
+  const gaps = document.querySelectorAll(".gap");
+  const statusLine = document.getElementById("status");
+  const notReady = "The database is not ready. Run: make demo";
+  const reasons = {
+    minimised: "Run the cleanup job in gap 1 first",
+    protected: "Run the encryption job first",
+  };
+  let current = 1;
+  let busy = false;
+  let state = null; // null until /state answers
+
+  function render() {
+    gaps.forEach(g => g.hidden = Number(g.dataset.gap) !== current);
+    document.querySelectorAll("[data-step]").forEach(b => {
+      b.disabled = busy;
+      if (Number(b.dataset.step) === current) b.setAttribute("aria-current", "step");
+      else b.removeAttribute("aria-current");
+    });
+    document.getElementById("back").disabled = busy || current === 1;
+    document.getElementById("next").disabled = busy || current === gaps.length;
+    document.querySelectorAll("[data-action]").forEach(b => {
+      const missing = Boolean(state && b.dataset.need && !state[b.dataset.need]);
+      b.disabled = busy || !state || missing;
+      const reason = b.parentElement.querySelector(".reason");
+      if (reason) reason.textContent = missing ? reasons[b.dataset.need] : "";
+    });
+    document.getElementById("done-1").hidden = !(state && state.minimised);
+    document.getElementById("done-2").hidden = !(state && state.protected);
+  }
+
+  async function refresh() {
+    try {
+      const res = await fetch("/state");
+      state = res.ok ? await res.json() : null;
+    } catch {
+      state = null;
+    }
+  }
+
+  function append(button, text, failed) {
+    const block = document.createElement("div");
+    block.className = failed ? "block error" : "block";
+    const title = document.createElement("h3");
+    title.textContent = (failed ? "Error: " : "") + button.textContent + ", " + new Date().toLocaleTimeString();
+    const pre = document.createElement("pre");
+    pre.textContent = text;
+    block.append(title, pre);
+    button.closest(".gap").querySelector(".output").append(block);
+  }
+
+  async function run(button) {
+    if (busy) return;
+    busy = true;
+    statusLine.textContent = "Running: " + button.textContent;
+    render();
+    let outcome = "Finished: ";
+    try {
+      const res = await fetch("/run/" + button.dataset.action, { method: "POST" });
+      if (!res.ok) outcome = "Failed: ";
+      append(button, await res.text(), !res.ok);
+    } catch (err) {
+      outcome = "Failed: ";
+      append(button, String(err), true);
+    }
+    await refresh();
+    busy = false;
+    statusLine.textContent = state ? outcome + button.textContent : notReady;
+    render();
+  }
+
+  function show(n) {
+    current = n;
+    render();
+  }
+
+  document.querySelectorAll("[data-action]").forEach(b => b.addEventListener("click", () => run(b)));
+  document.querySelectorAll("[data-step]").forEach(b => b.addEventListener("click", () => show(Number(b.dataset.step))));
+  document.getElementById("back").addEventListener("click", () => show(current - 1));
+  document.getElementById("next").addEventListener("click", () => show(current + 1));
+
+  render();
+  refresh().then(() => {
+    if (!state) statusLine.textContent = notReady;
+    render();
+  });
+</script>
+</body>
+</html>

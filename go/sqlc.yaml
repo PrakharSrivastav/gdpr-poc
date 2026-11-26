@@ -1,0 +1,133 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema:
+      - ../db/migrations/0001_domains.sql
+      - ../db/migrations/0002_tables.sql
+      - ../db/migrations/0003_text_to_domain.sql
+      - ../db/migrations/0005_protect_expand.sql
+      - ../db/migrations/0006_user_copies.sql
+      - ../db/contract/0007_minimise_contract.sql
+      - ../db/contract/0008_protect_contract.sql
+    queries: queries
+    gen:
+      go:
+        package: db
+        out: internal/db
+        sql_package: pgx/v5
+        overrides:
+          - column: "contact_person.legacy_comment"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "FreeText"
+              pointer: true
+          - db_type: "personal_name"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "Name"
+          - db_type: "personal_name"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "Name"
+              pointer: true
+          - db_type: "personal_email_encrypted"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "EmailEncrypted"
+          - db_type: "personal_email_encrypted"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "EmailEncrypted"
+          - db_type: "personal_phone_encrypted"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "PhoneEncrypted"
+          - db_type: "personal_phone_encrypted"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "PhoneEncrypted"
+          - db_type: "personal_address_encrypted"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "AddressEncrypted"
+          - db_type: "personal_address_encrypted"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "AddressEncrypted"
+          - db_type: "personal_free_text"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "FreeText"
+          - db_type: "personal_free_text"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "FreeText"
+              pointer: true
+          - db_type: "personal_national_id_encrypted"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "NationalIDEncrypted"
+          - db_type: "personal_national_id_encrypted"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "NationalIDEncrypted"
+          - db_type: "personal_json"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "JSON"
+          - db_type: "personal_json"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "JSON"
+              pointer: true
+          - db_type: "personal_actor_ref"
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "ActorRef"
+          - db_type: "personal_actor_ref"
+            nullable: true
+            go_type:
+              import: "gdprpoc/internal/personal"
+              package: "personal"
+              type: "ActorRef"
+              pointer: true
+          - db_type: "not_personal_text"
+            go_type:
+              type: "string"
+          - db_type: "not_personal_text"
+            nullable: true
+            go_type:
+              type: "string"
+              pointer: true
+          - db_type: "not_personal_json"
+            go_type:
+              type: "string"
+          - db_type: "not_personal_json"
+            nullable: true
+            go_type:
+              type: "string"
+              pointer: true

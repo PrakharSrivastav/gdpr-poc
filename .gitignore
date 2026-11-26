@@ -1,0 +1,6 @@
+.claude/
+.scratch/
+go/bin/
+kotlin/build/
+kotlin/.gradle/
+kotlin/.kotlin/

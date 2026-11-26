@@ -1,0 +1,84 @@
+# Local only. The passwords are dummies for a throw-away database.
+services:
+  db:
+    image: postgres:18
+    container_name: gdpr_poc_db
+    environment:
+      POSTGRES_PASSWORD: local_dummy_superuser
+    ports:
+      - "127.0.0.1:55439:5432"
+    volumes:
+      - gdpr_poc_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Local stand-in for a cloud key service. The keys live only in its volume: not in the database,
+  # not in the repository. No published port: only the compose network reaches it.
+  keys:
+    build:
+      context: .
+      dockerfile: go/Dockerfile
+    image: gdpr-poc-go
+    entrypoint: ["/keys"]
+    environment:
+      KEY_DIR: /keydir
+    volumes:
+      - gdpr_poc_keys:/keydir
+    healthcheck:
+      test: ["CMD", "/keys", "-health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # The web demo, on loopback only: it has no sign-in and can reveal data.
+  web:
+    image: gdpr-poc-go
+    pull_policy: never
+    entrypoint: ["/web"]
+    depends_on:
+      db: { condition: service_healthy }
+      keys: { condition: service_healthy }
+    environment:
+      KEYS_URL: http://keys:8200
+      DATABASE_URL: postgres://poc_app:local_dummy_app@db:5432/gdpr_poc
+      MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
+    ports:
+      - "127.0.0.1:55480:8080"
+    healthcheck:
+      test: ["CMD", "/web", "-health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Demo programs run only on request: docker compose run --rm go-demo
+  go-demo:
+    image: gdpr-poc-go
+    pull_policy: never
+    profiles: ["demo"]
+    depends_on:
+      db: { condition: service_healthy }
+      keys: { condition: service_healthy }
+    environment:
+      KEYS_URL: http://keys:8200
+      DATABASE_URL: postgres://poc_app:local_dummy_app@db:5432/gdpr_poc
+      MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
+
+  kotlin-demo:
+    build:
+      context: ./kotlin
+    profiles: ["demo"]
+    depends_on:
+      db: { condition: service_healthy }
+      keys: { condition: service_healthy }
+    environment:
+      KEYS_URL: http://keys:8200
+      JDBC_URL: jdbc:postgresql://db:5432/gdpr_poc
+      DB_USER: poc_app
+      DB_PASSWORD: local_dummy_app
+
+volumes:
+  gdpr_poc_data:
+  gdpr_poc_keys:
