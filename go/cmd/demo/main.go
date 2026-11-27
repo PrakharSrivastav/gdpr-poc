@@ -228,7 +228,7 @@ func auditLeave(args []string) error {
 	if err != nil {
 		return fmt.Errorf("the customer must be a number: %w", err)
 	}
-	rep, err := actions.LeaveArchive(v[0], tenant)
+	rep, err := actions.LeaveArchive(context.Background(), v[0], tenant)
 	if err != nil {
 		return err
 	}

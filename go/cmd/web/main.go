@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -72,7 +73,12 @@ func main() {
 	if len(missing) > 0 {
 		log.Fatalf("set these environment variables: %s", strings.Join(missing, ", "))
 	}
-	pool, err := pgxpool.New(context.Background(), dbURL)
+	poolCfg, err := pgxpool.ParseConfig(dbURL)
+	if err != nil {
+		log.Fatalf("database pool: %v", err)
+	}
+	poolCfg.ConnConfig.Tracer = actions.Tracer{}
+	pool, err := pgxpool.NewWithConfig(context.Background(), poolCfg)
 	if err != nil {
 		log.Fatalf("database pool: %v", err)
 	}
@@ -107,7 +113,7 @@ func main() {
 	})
 	mux.HandleFunc("POST /api/archive/leave", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		a.asJSON(func(ctx context.Context) (any, error) { return a.leave(q) })(w, r)
+		a.asJSON(func(ctx context.Context) (any, error) { return a.leave(ctx, q) })(w, r)
 	})
 	mux.HandleFunc("GET /api/retention", a.asJSON(a.retention))
 	mux.HandleFunc("POST /api/retention/run", func(w http.ResponseWriter, r *http.Request) {
@@ -162,14 +168,41 @@ func (a *app) asJSON(f func(context.Context) (any, error)) http.HandlerFunc {
 			defer a.mu.Unlock()
 		}
 		// A reload must not stop a run between its steps.
-		v, err := f(context.WithoutCancel(r.Context()))
+		ctx := context.WithoutCancel(r.Context())
+		var ran *actions.Recorder
+		if r.Method == http.MethodPost {
+			ctx, ran = actions.WithRecorder(ctx)
+		}
+		v, err := f(ctx)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		if ran != nil {
+			if v, err = withRan(v, ran.List()); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(v)
 	}
+}
+
+// withRan adds what the request ran to its answer, which is always a JSON object.
+func withRan(v any, ran []actions.Ran) (any, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, fmt.Errorf("the answer of a button must be a JSON object (%v)", err)
+	}
+	if obj["ran"], err = json.Marshal(ran); err != nil {
+		return nil, err
+	}
+	return obj, nil
 }
 
 // state is ready only when the migrations have run, so the page can tell "database not ready" from an error.
@@ -216,7 +249,8 @@ func (a *app) markExisting(ctx context.Context) (any, error) {
 }
 
 func (a *app) plainGo(ctx context.Context) (any, error) {
-	return actions.PlainStrings(ctx, a.pool)
+	modes, err := actions.PlainStrings(ctx, a.pool)
+	return map[string]any{"modes": modes}, err
 }
 
 type workOrderWho struct {
@@ -311,6 +345,7 @@ func (a *app) reveal(ctx context.Context, q url.Values) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	actions.Note(ctx, "read the key file in the key volume; the value is opened in the program, the database never sees the key")
 	res, err := actions.Reveal(ctx, a.pool, key, q.Get("table"), q.Get("column"), row, q.Get("purpose"))
 	if errors.Is(err, actions.ErrRefused) {
 		return map[string]string{"refused": err.Error()}, nil
@@ -382,11 +417,12 @@ func (a *app) maskedLog(ctx context.Context) (any, error) {
 }
 
 // logCheck runs the build check on its bad example, which the binary carries.
-func (a *app) logCheck(context.Context) (any, error) {
+func (a *app) logCheck(ctx context.Context) (any, error) {
 	found, err := logcheck.CheckSource("bad.go", logcheck.BadExample)
 	if err != nil {
 		return nil, err
 	}
+	actions.Note(ctx, fmt.Sprintf("ran the log check on the example file bad.go: %d log calls flagged", len(found)))
 	return map[string]any{"file": "bad.go", "source": string(logcheck.BadExample), "findings": found}, nil
 }
 
@@ -421,12 +457,12 @@ func (a *app) export(ctx context.Context, q url.Values) (any, error) {
 	return actions.ExportTrail(ctx, a.migURL, a.archiveDir, days)
 }
 
-func (a *app) leave(q url.Values) (any, error) {
+func (a *app) leave(ctx context.Context, q url.Values) (any, error) {
 	tenant, err := strconv.ParseInt(q.Get("tenant"), 10, 64)
 	if err != nil {
 		return map[string]string{"refused": "the customer must be a number"}, nil
 	}
-	res, err := actions.LeaveArchive(a.archiveDir, tenant)
+	res, err := actions.LeaveArchive(ctx, a.archiveDir, tenant)
 	if errors.Is(err, actions.ErrRefused) {
 		return map[string]string{"refused": err.Error()}, nil
 	}

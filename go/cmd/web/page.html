@@ -137,7 +137,13 @@ async function call(method, url, body) {
   const res = await fetch(url, body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const text = await res.text();
   if (!res.ok) throw new Error(text);
-  return JSON.parse(text);
+  const answer = JSON.parse(text);
+  // A button's answer carries what its request ran; the scene shows it under the result.
+  if (method === "POST" && Array.isArray(answer.ran)) {
+    (memory.ran ||= {})[current] = answer.ran;
+    memory.ranNew = true;
+  }
+  return answer;
 }
 
 const code = text => el("code", { className: "text-reset", textContent: text });
@@ -221,6 +227,25 @@ const viewBox = view => {
   return snippet(view.trim().replace(/ AND /g, "\n      AND ").replace(/("?\w+"?)\(([^(),]+), /g, "$1($2,\n      "));
 };
 
+// ranCard draws what the last button of the scene ran: its statements as the database received them, and the
+// database's reply to each. Six show at once, the rest are one click away.
+function ranCard(ran) {
+  if (!ran || !ran.length) return null;
+  const entry = e => el("div", { className: "d-flex flex-column gap-1" },
+    e.sql ? snippet(e.sql) : el("p", { className: "mb-0", textContent: e.line }),
+    el("div", { className: "d-flex flex-wrap gap-1" },
+      e.line ? el("span", { className: "badge text-bg-light border", textContent: "not SQL" }) : null,
+      e.times ? el("span", { className: "badge text-bg-secondary", textContent: e.times + " times in a row" }) : null,
+      e.reply ? el("span", { className: "badge text-bg-success", textContent: "Database: " + e.reply }) : null,
+      e.error ? el("span", { className: "badge text-bg-danger", textContent: "Refused: " + e.error }) : null));
+  const panel = card("What just ran", "mt-3",
+    note("Each step this button took, in order, as the database received it. $1, $2 stand for values that are sent apart and never shown here."),
+    ...ran.slice(0, 6).map(entry),
+    ran.length > 6 ? fold(...ran.slice(6).map(entry)) : null);
+  panel.id = "ran";
+  return panel;
+}
+
 // card is a Bootstrap card with a header title.
 const card = (title, className, ...children) => el("section", { className: "card " + className },
   el("h2", { className: "card-header h6 fw-bold mb-0" }, ...[].concat(title)),
@@ -293,7 +318,7 @@ const SCENES = [
         cards(2,
           card("Go", "h-100",
             el("p", { className: "mb-0" }, "Code that writes its own SQL: the database can change first, because plain strings keep working."),
-            el("div", {}, actButton("Try plain Go code on a marked field", async () => { memory.plain = await call("POST", "/api/plain-go"); })),
+            el("div", {}, actButton("Try plain Go code on a marked field", async () => { memory.plain = (await call("POST", "/api/plain-go")).modes; })),
             !plain ? quietText("Not run yet. It runs in a transaction that is rolled back.") : [
               note("No type of the code, only plain strings. Read back: " + plain[0].read + "."),
               note("After an UPDATE: " + plain[0].afterUpdate + ". JSON as a string: " + plain[0].extra + ". Same as written, both query modes: " + (plain.every(m => m.same) ? "yes" : "NO") + "."),
@@ -782,7 +807,7 @@ function render() {
   document.getElementById("strip").replaceChildren(...(scene.closing ? [] : GAPS).map((g, i) => el("li", {}, el("span", {
     className: "badge rounded-pill fw-normal " + ([].concat(scene.gap).includes(i) ? "text-bg-primary" : shown(g) ? (g.label ? "bg-info-subtle text-info-emphasis" : "bg-success-subtle text-success-emphasis") : "bg-body-secondary text-body-secondary"),
     textContent: (i + 1) + ". " + g.name + (shown(g) ? (g.label ? " · " + g.label : " ✓ shown") : "") }))));
-  document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean));
+  document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean), ...[ranCard((memory.ran || {})[current])].filter(Boolean));
   document.getElementById("slide").textContent = "Scene " + (current + 1) + " of " + SCENES.length;
   document.getElementById("back").disabled = busy || current === 0;
   document.getElementById("next").disabled = !canGoOn();
@@ -815,6 +840,10 @@ async function work(fn) {
   await refresh();
   busy = false;
   render();
+  if (memory.ranNew) {
+    memory.ranNew = false;
+    document.getElementById("ran")?.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function go(n) {

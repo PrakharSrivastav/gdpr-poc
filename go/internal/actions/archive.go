@@ -86,7 +86,7 @@ func ExportTrail(ctx context.Context, migURL, dir string, keepDays int) (ExportR
 	}
 	// One connection for the whole run: a session lock belongs to the connection that took it, and closing the
 	// connection releases it.
-	conn, err := pgx.Connect(ctx, migURL)
+	conn, err := connect(ctx, migURL)
 	if err != nil {
 		return rep, fmt.Errorf("connect to the database: %w", err)
 	}
@@ -241,6 +241,7 @@ func exportGroup(ctx context.Context, conn *pgx.Conn, dir string, g []trailRow) 
 	if got := sum(back); err != nil || got != f.Checksum || len(records)-1 != len(g) {
 		return f, fmt.Errorf("%s was written but is not confirmed (checksum %s, expected %s; %d lines, expected %d). No line was deleted. The file stays for a person to look at", f.File, got, f.Checksum, len(records)-1, len(g))
 	}
+	Note(ctx, fmt.Sprintf("wrote the archive file %s with %d lines, read it back and checked its checksum", f.File, len(g)))
 	_, err = conn.Exec(ctx, "INSERT INTO audit_export (file, tenant_id, month, first_id, last_id, line_count, checksum) VALUES ($1, $2, $3, $4, $5, $6, $7)",
 		f.File, f.Tenant, f.Month, f.FirstID, f.LastID, f.Lines, f.Checksum)
 	if err != nil {
@@ -297,7 +298,7 @@ type LeaveReport struct {
 
 // LeaveArchive deletes the folder of one customer who leaves. The folder is found from the number alone, so
 // no request text becomes part of a path, and no other customer's folder is touched.
-func LeaveArchive(dir string, tenant int64) (LeaveReport, error) {
+func LeaveArchive(ctx context.Context, dir string, tenant int64) (LeaveReport, error) {
 	rep := LeaveReport{Tenant: tenant}
 	if tenant <= 0 {
 		return rep, errors.New("the customer must be a number above zero")
@@ -313,6 +314,7 @@ func LeaveArchive(dir string, tenant int64) (LeaveReport, error) {
 		return rep, err
 	}
 	rep.After, err = ListArchive(dir)
+	Note(ctx, fmt.Sprintf("deleted the archive folder of customer %d: %d files gone", tenant, len(rep.Before)-len(rep.After)))
 	return rep, err
 }
 

@@ -48,6 +48,7 @@ make down            # stop, deletes the data
 - A table comment `retention=<how>` (on `audit_log`) lists a table as kept by another job. `0009_retention.sql` switches the trail trigger off while it makes the sample rows (demo only: needs table ownership).
 - The gap jobs set the actors `job:gap1` and `job:gap2`, the deletion job `job:retention`. The Kotlin demo sets none.
 - A retention rule is a row of `retention_rule`, changed only by its owner role. The job strips the marked fields except who-did-it ones, one transaction per table, holds back a row that another table points at, and shows a marked field only as "a value" or "empty". A NOT NULL text field gets `[removed]`, a NOT NULL JSON field `{}`; another NOT NULL type, a generated or key field is refused. A stripped row has no flag: one whose personal fields are all empty is not a candidate. Every period is invented.
+- Every POST answer carries `ran`: the statements the request sent, recorded by `Tracer` on the connection (`go/internal/actions/ran.go`), with the database's reply and, for a refusal, only the SQLSTATE code and constraint name. It holds placeholders, never an argument or a returned value; work that is not SQL is a plain line from `Note`. The page draws it as "What just ran" (`ranCard`). A job that opens a connection must use `connect` in that file, or its statements are not recorded.
 - Wording on the page stays soft, never suggests careless design, and uses "customer" for what the database calls `tenant`.
 - It is a prototype: no test suite, the proof is the commands above.
 

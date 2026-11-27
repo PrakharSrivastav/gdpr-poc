@@ -148,7 +148,7 @@ func Retention(ctx context.Context, migURL, asOf string, apply bool) (RetentionR
 			return rep, fmt.Errorf("%w: the as-of date must look like 2030-01-31", ErrRefused)
 		}
 	}
-	conn, err := pgx.Connect(ctx, migURL)
+	conn, err := connect(ctx, migURL)
 	if err != nil {
 		return rep, err
 	}

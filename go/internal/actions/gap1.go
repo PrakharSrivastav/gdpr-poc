@@ -97,7 +97,7 @@ type ConvertReport struct {
 // The rule only refuses new e-mails, so a stop after step 1 leaves a safe state.
 func ConvertActors(ctx context.Context, migURL, dbDir, storeURL string) (ConvertReport, error) {
 	rep := ConvertReport{Version: Gap1Version}
-	conn, err := pgx.Connect(ctx, migURL)
+	conn, err := connect(ctx, migURL)
 	if err != nil {
 		return rep, err
 	}
@@ -294,6 +294,7 @@ func askStore(ctx context.Context, storeURL string, tenant int64, emails []strin
 	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
 		return out, fail(err)
 	}
+	Note(ctx, fmt.Sprintf("asked the user store about %d e-mails of customer %d: %d ids back, %d with more than one user", len(emails), tenant, len(out.Ids), len(out.Duplicates)))
 	return out, nil
 }
 

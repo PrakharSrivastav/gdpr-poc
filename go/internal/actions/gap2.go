@@ -156,7 +156,7 @@ func kinds(ctx context.Context, q querier) (map[string]string, error) {
 // The rule only refuses new readable values, so a stop after step 2 leaves a safe state.
 func EncryptColumns(ctx context.Context, migURL, dbDir, keyPath string) (EncryptReport, error) {
 	rep := EncryptReport{Version: Gap2Version, Kind: EncryptedKind}
-	conn, err := pgx.Connect(ctx, migURL)
+	conn, err := connect(ctx, migURL)
 	if err != nil {
 		return rep, err
 	}
@@ -197,6 +197,7 @@ func EncryptColumns(ctx context.Context, migURL, dbDir, keyPath string) (Encrypt
 	if err != nil {
 		return rep, err
 	}
+	Note(ctx, "opened the key file in the key volume (a missing one was made first); the values are encrypted in the program, the database gets only the result")
 	before, err := kinds(ctx, conn)
 	if err != nil {
 		return rep, err

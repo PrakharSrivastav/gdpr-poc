@@ -119,7 +119,7 @@ func DemoChange(dbDir string) (string, error) {
 
 // inRolledBackTx runs fn in a transaction of the migration role and always rolls it back.
 func inRolledBackTx(ctx context.Context, migURL string, fn func(pgx.Tx) error) error {
-	conn, err := pgx.Connect(ctx, migURL)
+	conn, err := connect(ctx, migURL)
 	if err != nil {
 		return err
 	}
@@ -405,6 +405,7 @@ func MaskedLogging(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 	}
 	fmt.Fprintf(&buf, "errors:  %v\n", fmt.Errorf("lookup of %v failed: %w", row.Email, errors.New("timeout")))
 
+	Note(ctx, "wrote one contact to a log buffer in every common form, then checked that no line holds a value")
 	out := buf.String()
 	for _, secret := range []string{row.FullName.Reveal(), row.Email.Reveal(), row.CreatedBy.Reveal(), row.Extra.Reveal(), row.Stored.Reveal(), sampleClear} {
 		if secret != "" && strings.Contains(out, secret) {
