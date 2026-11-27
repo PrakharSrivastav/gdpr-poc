@@ -1,4 +1,4 @@
-.PHONY: demo up provision migrate check check-timing demo-unmarked go-demo gap1 gap2 audit-export audit-leave kotlin-demo down
+.PHONY: demo up provision migrate check check-timing demo-unmarked go-demo gap1 gap2 audit-export audit-leave log-check kotlin-demo down
 
 up:
 	docker compose up -d --wait --build
@@ -40,6 +40,10 @@ audit-export:
 
 audit-leave:
 	docker compose run --rm go-demo audit-leave $(TENANT)
+
+# Builds the image first, so the check is the one of the current code. Passes only when the repo is clean and the bad example fails.
+log-check:
+	scripts/log-check.sh
 
 kotlin-demo:
 	docker compose run --rm --build kotlin-demo

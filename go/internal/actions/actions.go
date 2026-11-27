@@ -5,6 +5,7 @@ package actions
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -283,9 +284,16 @@ type logged struct {
 	Email     personal.Text
 	CreatedBy personal.Actor
 	Extra     personal.JSON
+	Stored    personal.Encrypted
 }
 
-// MaskedLogging logs one real contact three ways and returns the lines. It fails when a line holds a value.
+// MaskedLoggingCode is the call the first two lines of MaskedLogging make, for the page to show.
+const MaskedLoggingCode = `slog.Info("contact", "row", row, "full_name", row.FullName)`
+
+// sampleClear is the value behind the encrypted sample of MaskedLogging.
+const sampleClear = "000000-00001"
+
+// MaskedLogging logs one real contact in every common form and returns the lines. It fails when a line holds a value.
 func MaskedLogging(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 	var row logged
 	err := pool.QueryRow(ctx, `SELECT c.tenant_id, c.full_name, c.email, c.created_by, w.extra
@@ -293,6 +301,13 @@ func MaskedLogging(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 	                           WHERE w.extra IS NOT NULL ORDER BY c.id LIMIT 1`).
 		Scan(&row.Tenant, &row.FullName, &row.Email, &row.CreatedBy, &row.Extra)
 	if err != nil {
+		return "", err
+	}
+	// A throw-away key makes an encrypted sample that exists in every state of the database, also before the
+	// column of the encrypted type is made.
+	var key personal.Key
+	rand.Read(key[:])
+	if row.Stored, err = personal.NewEncrypted(key, sampleClear, "sample", "value", 1); err != nil {
 		return "", err
 	}
 	var buf bytes.Buffer
@@ -312,9 +327,13 @@ func MaskedLogging(ctx context.Context, pool *pgxpool.Pool) (string, error) {
 	}
 	fmt.Fprintf(&buf, "encoding/json:      %s\n", asJSON)
 	fmt.Fprintf(&buf, "fmt %%v %%+v %%#v %%s:  %v | %+v | %#v | %s\n", row.Email, row.Email, row.Email, row.Email)
+	for _, v := range []any{row.FullName, row.CreatedBy, row.Extra, row.Stored} {
+		fmt.Fprintf(&buf, "%T:  %v | %+v | %#v | %s | %q | %x\n", v, v, v, v, v, v, v)
+	}
+	fmt.Fprintf(&buf, "errors:  %v\n", fmt.Errorf("lookup of %v failed: %w", row.Email, errors.New("timeout")))
 
 	out := buf.String()
-	for _, secret := range []string{row.FullName.Reveal(), row.Email.Reveal(), row.CreatedBy.Reveal(), row.Extra.Reveal()} {
+	for _, secret := range []string{row.FullName.Reveal(), row.Email.Reveal(), row.CreatedBy.Reveal(), row.Extra.Reveal(), row.Stored.Reveal(), sampleClear} {
 		if secret != "" && strings.Contains(out, secret) {
 			return out, errors.New("a log line holds a personal value")
 		}

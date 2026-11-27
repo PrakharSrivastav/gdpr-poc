@@ -29,15 +29,16 @@ const DefaultKeepDays = 90
 var archiveHeader = []string{"id", "at", "tenant_id", "actor", "action", "table_name", "column_name", "row_id", "purpose", "detail"}
 
 type trailRow struct {
-	id, tenant, rowID           int64
+	id, tenant                  int64
 	at                          time.Time
 	actor, action, table, month string
-	column, purpose, detail     string
+	column, rowID, purpose      string
+	detail                      string
 }
 
 func (r trailRow) record() []string {
 	return []string{strconv.FormatInt(r.id, 10), r.at.UTC().Format(time.RFC3339Nano), strconv.FormatInt(r.tenant, 10),
-		r.actor, r.action, r.table, r.column, strconv.FormatInt(r.rowID, 10), r.purpose, r.detail}
+		r.actor, r.action, r.table, r.column, r.rowID, r.purpose, r.detail}
 }
 
 // ExportedFile is one file of the archive that was written, read back and recorded.
@@ -137,7 +138,7 @@ func selectUnexported(ctx context.Context, conn *pgx.Conn) ([]trailRow, error) {
 	if _, err := tx.Exec(ctx, "LOCK TABLE audit_log IN SHARE ROW EXCLUSIVE MODE"); err != nil {
 		return nil, err
 	}
-	rs, err := tx.Query(ctx, `SELECT id, tenant_id, row_id, at, actor::text, action, table_name,
+	rs, err := tx.Query(ctx, `SELECT id, tenant_id, coalesce(row_id::text, ''), at, actor::text, action, table_name,
 	    to_char(at AT TIME ZONE 'UTC', 'YYYY-MM'), coalesce(column_name, ''), coalesce(purpose, ''), coalesce(detail::text, '')
 	  FROM audit_log WHERE NOT audit_line_exported(tenant_id, at, id) ORDER BY tenant_id, 8, id`)
 	if err != nil {

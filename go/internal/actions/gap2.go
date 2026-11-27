@@ -31,9 +31,9 @@ const (
 	Gap2Version         = "gap2_encrypted_validated.sql"
 )
 
-// Purposes is the fixed list of reasons for a reveal. The database holds the same list in
-// audit_log_reveal_purpose; this copy refuses a wrong purpose before any statement runs and feeds the page.
-var Purposes = []string{"verify_identity", "access_request"}
+// Purposes is the fixed list of reasons for a read event (a reveal or a search). The database holds the same list
+// in audit_log_read_purpose; this copy refuses a wrong purpose before any statement runs and feeds the page.
+var Purposes = []string{"verify_identity", "access_request", "support_case"}
 
 // DemoUser is the user the demo acts as: it has no sign-in, so every reveal names this one invented id, in the
 // form the user store uses.

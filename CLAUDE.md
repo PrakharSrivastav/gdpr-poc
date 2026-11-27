@@ -16,6 +16,7 @@ make gap1            # gap 1 job: add the rule, convert e-mails in who-did-it co
 make gap2            # gap 2 example: record the decision, encrypt the identity number, reveal, refuse
 make audit-export     # daily export of the trail to the archive volume as the migration role; KEEP_DAYS=0 also deletes the exported lines at once
 make audit-leave TENANT=1  # delete one customer's folder from the archive
+make log-check       # build check for log calls: passes on the Go code and the ok example, gives exactly the known findings on the bad example
 make kotlin-demo     # Kotlin demo
 make check-timing    # time the check query
 make down            # stop and delete the data
@@ -42,6 +43,8 @@ make down            # stop and delete the data
 - The trigger function `audit_row_change` (`0006_audit_trail.sql`) is on `contact_person`, `technician` and `work_order`. It asks `personal_data_inventory` which fields are marked (for a partition, the top parent): those are listed by name only, the others with old and new value. It names no table or column of the app except `tenant_id`. A new table needs the trigger attached; TRUNCATE of an app table writes no line. Its limits are in the comment above it. `TrailCheck` names `phone` on purpose, so it fails when that mark is gone.
 - The actor of a trail line is the transaction-local setting `app.actor` (`setActor` in `go/internal/actions/trail.go`); unset gives `unknown`. The gap jobs set `job:gap1` and `job:gap2`. The Kotlin demo sets none.
 - The archive volume `gdpr_poc_archive` (`/archive`) is mounted only in `web` and `go-demo`. The export job (`ExportTrail`) never rewrites a file, reads each file back before it records it, and takes a session advisory lock (a second run does nothing and exits 0). The keep period is invented and counts from the line's own time; the month folder is UTC. A file with no record that differs from what the run would write stays in the archive and stops the next run until a person has looked at it.
+- A read event is a line of `audit_log` in the same trail, so it is exported and deleted with it. `Search` (`reads.go`) writes one in the transaction of the read when the catalogue marks the field, none when it does not, and returns no row when the line cannot be written. The line holds record ids and a count, never the text or a value. It names no table or column of the app: the catalogue decides. `SearchCheck` names `full_name` on purpose, so it fails when that mark is gone. The purpose list (`Purposes`) and the rules of `0007_read_events.sql` hold the same three purposes; a rule is false, not NULL, on an empty purpose or detail. 0007 adds the rules NOT VALID and `0008_validate_read_rules.sql` validates them (SHARE UPDATE EXCLUSIVE, writes go on); `row_id` is empty only for a search. A search stops at 100 rows and says `truncated` in the answer and the event. The search text travels in the request body, never in a URL.
+- The log check refuses a logging or printing call whose arguments call `Reveal()` or `Open(...)`. It matches method names, not types: its misses and false alarms are in the package comment of `go/internal/logcheck` (`TODO.md` has the fix). The image build runs it, so a hit fails `docker compose build`; `make log-check` also runs the bad example (exact count) and the ok example; the web page runs it on the embedded bad example.
 - No GET endpoint writes to the database (`/api/trail` builds its illustration in memory).
 - Wording on the slides stays soft and never suggests careless design.
 - No decision record or plan page cited in code or comments.
@@ -57,10 +60,11 @@ make down            # stop and delete the data
 | `db/gap-fixes/` | schema changes applied by the gap jobs |
 | `db/check/` | the column check and its list of exceptions |
 | `db/demo/` | the change used to try the check |
-| `go/cmd/web/` | slide page (12 scenes), its server and Bootstrap |
+| `go/cmd/web/` | slide page (13 scenes), its server and Bootstrap |
 | `go/cmd/demo/` | command-line demo; `gap1`, `gap2`, `audit-export` and `audit-leave` run the jobs |
 | `go/cmd/userstore/` | local stand-in for the user store |
-| `go/internal/actions/` | the jobs and checks; `trail.go` the trail of changes, `archive.go` the export and the archive |
+| `go/internal/actions/` | the jobs and checks; `trail.go` the trail of changes, `archive.go` the export and the archive, `reads.go` the search event |
+| `go/internal/logcheck/`, `go/cmd/logcheck/` | the build check for log calls and its command; the bad example is in `testdata/bad`, which the Go build ignores |
 | `go/internal/personal/` | Go personal data types, the key file and the stored form of an encrypted value |
 | `kotlin/` | Kotlin demo |
 | `scripts/` | shell scripts behind the `make` targets |

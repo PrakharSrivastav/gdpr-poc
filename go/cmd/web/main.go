@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gdprpoc/internal/actions"
+	"gdprpoc/internal/logcheck"
 	"gdprpoc/internal/personal"
 )
 
@@ -107,6 +108,17 @@ func main() {
 		q := r.URL.Query()
 		a.asJSON(func(ctx context.Context) (any, error) { return a.leave(q) })(w, r)
 	})
+	mux.HandleFunc("GET /api/gap3", a.asJSON(a.gap3))
+	mux.HandleFunc("POST /api/gap3/search", func(w http.ResponseWriter, r *http.Request) {
+		var in searchRequest
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
+			http.Error(w, "the search is a JSON body with table, column, text and purpose", http.StatusBadRequest)
+			return
+		}
+		a.asJSON(func(ctx context.Context) (any, error) { return a.search(ctx, in) })(w, r)
+	})
+	mux.HandleFunc("POST /api/gap3/log", a.asJSON(a.maskedLog))
+	mux.HandleFunc("POST /api/gap3/check", a.asJSON(a.logCheck))
 	mux.HandleFunc("POST /api/gap2/reveal", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		a.asJSON(func(ctx context.Context) (any, error) { return a.reveal(ctx, q) })(w, r)
@@ -289,6 +301,51 @@ func (a *app) reveal(ctx context.Context, q url.Values) (any, error) {
 		return map[string]string{"refused": err.Error()}, nil
 	}
 	return res, err
+}
+
+// gap3 answers what the page of the reads needs: the two fields of the demo with the mark the catalogue gives them
+// now, the purposes and the user who acts.
+func (a *app) gap3(ctx context.Context) (any, error) {
+	fields, err := actions.SearchChoices(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"fields": fields, "text": actions.SearchText, "purposes": actions.Purposes, "user": actions.DemoUser, "tenant": actions.DemoTenant}, nil
+}
+
+// searchRequest travels in the body: the text is personal data, and a URL reaches access logs and browser history.
+type searchRequest struct {
+	Table   string `json:"table"`
+	Column  string `json:"column"`
+	Text    string `json:"text"`
+	Purpose string `json:"purpose"`
+}
+
+// search answers a refusal as 200 with a "refused" text, like reveal. The customer is the one of the demo user: a
+// request cannot name another.
+func (a *app) search(ctx context.Context, in searchRequest) (any, error) {
+	res, err := actions.Search(ctx, a.pool, actions.DemoTenant, actions.DemoUser, in.Table, in.Column, in.Text, in.Purpose)
+	if errors.Is(err, actions.ErrRefused) {
+		return map[string]string{"refused": err.Error()}, nil
+	}
+	return res, err
+}
+
+func (a *app) maskedLog(ctx context.Context) (any, error) {
+	lines, err := actions.MaskedLogging(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]string{"code": actions.MaskedLoggingCode, "lines": lines}, nil
+}
+
+// logCheck runs the build check on its bad example, which the binary carries.
+func (a *app) logCheck(context.Context) (any, error) {
+	found, err := logcheck.CheckSource("bad.go", logcheck.BadExample)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"file": "bad.go", "source": string(logcheck.BadExample), "findings": found}, nil
 }
 
 // trail answers what the trail page reads: what a copy-everything trigger would store for one change (built in

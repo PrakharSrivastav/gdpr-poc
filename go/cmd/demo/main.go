@@ -335,6 +335,18 @@ func run() error {
 	l := ch.Line
 	fmt.Printf("a change of a phone number and of the active flag (rolled back) wrote one line:\n  actor %s, tenant %d, %s of %s row %d\n  detail %s\n", l.Actor, l.TenantID, l.Action, l.Table, l.RowID, l.Detail)
 	fmt.Println("the changed phone field is listed as personal, by name only; the line holds neither the old nor the new phone number")
+
+	heading("6. A search event")
+	sp, err := actions.SearchCheck(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("search: %w", err)
+	}
+	e := sp.Marked.Event
+	fmt.Printf("a search of %s.%s (marked) found %d rows and wrote one line (rolled back):\n  actor %s, customer %d, %s, purpose %s\n  detail %s\n",
+		sp.Marked.Table, sp.Marked.Column, len(sp.Marked.Rows), e.Actor, e.TenantID, e.Action, e.Purpose, e.Detail)
+	fmt.Println("the line holds neither the search text nor a returned value")
+	fmt.Printf("a search of %s.%s (not marked) found %d rows and wrote no line\n", sp.Unmarked.Table, sp.Unmarked.Column, len(sp.Unmarked.Rows))
+	fmt.Printf("the same search for the other customer found %d other rows: a search never crosses the customer\n", sp.OtherTenantRows)
 	return nil
 }
 

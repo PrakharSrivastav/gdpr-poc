@@ -74,6 +74,15 @@ services:
       - gdpr_poc_keys:/keys
       - gdpr_poc_archive:/archive
 
+  # The build check for log calls: it reads the Go code of the repo, mounted read-only. Run by make log-check.
+  log-check:
+    image: gdpr-poc-go
+    pull_policy: never
+    profiles: ["demo"]
+    entrypoint: ["/logcheck"]
+    volumes:
+      - ./go:/src:ro
+
   kotlin-demo:
     build:
       context: ./kotlin
