@@ -134,13 +134,15 @@ function el(tag, props, ...children) {
 async function call(method, url, body) {
   const res = await fetch(url, body === undefined ? { method } : { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const text = await res.text();
-  if (!res.ok) throw new Error(text);
-  const answer = JSON.parse(text);
-  // A button's answer carries what its request ran; the scene shows it under the result.
-  if (method === "POST" && Array.isArray(answer.ran)) {
+  // A failed button answers JSON with its error and its steps; any other failure is plain text.
+  let answer = null;
+  try { answer = JSON.parse(text); } catch { if (res.ok) throw new Error("The answer is not JSON."); }
+  // A button's answer carries what its request ran; the scene shows it under the result, also when the button failed.
+  if (method === "POST" && Array.isArray(answer?.ran)) {
     (memory.ran ||= {})[current] = answer.ran;
     memory.ranNew = true;
   }
+  if (!res.ok) throw new Error(answer?.error ?? text);
   return answer;
 }
 
@@ -235,7 +237,8 @@ const viewBox = view => {
 const CHANGES = /^\s*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|LOCK|COMMENT|COPY)\b/i;
 const ranWork = ran => ran.filter(e => !e.sql || e.error || CHANGES.test(e.sql) || e.sql.includes("personal_data_inventory")).slice(0, 8);
 
-function ranCard(ran) {
+function ranCard() {
+  const ran = (memory.ran || {})[current];
   if (!ran || !ran.length) return null;
   const entry = e => el("div", { className: "d-flex flex-column gap-1" },
     e.sql ? el("div", { className: "small font-monospace border rounded p-2 bg-body-tertiary" }, ...e.sql.trim().split("\n").map(l => el("div", { className: "text-break", textContent: l.trim() || " " }))) : el("p", { className: "mb-0", textContent: e.line }),
@@ -245,7 +248,7 @@ function ranCard(ran) {
       e.reply ? el("span", { className: "badge text-bg-success", textContent: "Database: " + e.reply }) : null,
       e.error ? el("span", { className: "badge text-bg-danger", textContent: "Refused: " + e.error }) : null));
   const panel = card("What just ran", "mt-3",
-    note("The steps that did the work. The fold holds every step in order, with the housekeeping (settings, begin, commit, look-ups). $1, $2 stand for values that are sent apart and never shown here."),
+    note("The steps that did the work. The fold holds every step in order, with the housekeeping (settings, begin, commit, look-ups). $1, $2 stand for values that are sent apart and never shown here. A made-up test value written in a statement itself is shown."),
     ...ranWork(ran).map(entry),
     el("details", {},
       el("summary", { className: "link-primary small", textContent: "Every step, in order (" + ran.length + ")" }),
@@ -357,7 +360,7 @@ const SCENES = [
             para("Later, field by field, give the field a type of the demo's personal package. Printing the field then shows ***, never the value."),
             snippet(GO_SNIPPET),
             note("Proof on a terminal in the repo folder: make go-demo. It exits 0 when all behaves."))),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("the database team can mark columns first, and Go code that writes plain SQL does not break. Kotlin behaves differently: next."),
       ];
     },
@@ -456,7 +459,7 @@ const SCENES = [
                 result.passed ? "bg-success-subtle border-success" : "bg-danger-subtle border-danger text-danger-emphasis fw-bold"),
                 ...(result.passed ? [] : [note("Two ways to fix it. The developer decides which:"), snippet(FIXES)])),
             ])),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("nobody can forget to decide: a column is either marked as personal or says personal=no.", "GDPR Article 25(1), data protection by design"),
       ];
     },
@@ -489,7 +492,7 @@ const SCENES = [
             textContent: "Copied the table: " + (result.steps[i].rewritten ? "yes" : "no") + ", " + result.steps[i].ms.toFixed(1) + " ms (thousandths of a second)" }) : quietText("Not run yet."),
           st.more ? fold(note(st.more)) : null))),
         result ? verdict(true, "Nothing was copied and no read or write was held up. A value of 150 characters is now refused: " + result.longValueError + ".") : null,
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("a big table can be marked without a long stop: a copy would hold up other queries until it ends. Next: the five gaps, starting with who did it.", "GDPR Article 25(1), data protection by design"),
       ];
     },
@@ -558,7 +561,7 @@ const SCENES = [
             ]),
           card("3. The same rows now", "h-100", a ? whoTable(a.workOrders) : waiting(),
             note("Performed by is typed by a person, so the job leaves it alone."))),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("the marks found every column and the job needed no table name. Next: the database must keep e‑mails out.", "GDPR Article 5(1)(c), data minimisation"),
       ];
     },
@@ -585,7 +588,7 @@ const SCENES = [
                 : "Refused. " + tried.table + "." + tried.column + " would not take the e‑mail, so an e‑mail cannot get back into these columns by mistake."),
               fold(note(tried.error || "No error.")),
             ])),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("the protection lasts: the rule guards every later save. When a screen needs the e‑mail, it asks the user store. Next gap: contact data of other people.", "GDPR Article 5(1)(c), data minimisation"),
       ];
     },
@@ -665,7 +668,7 @@ const SCENES = [
             para("The cipher is AES-256-GCM. The key is a file in a separate volume (storage area) of the demo."),
             para("The database never holds it. A lost key is never replaced, and the values it locked stay unreadable."),
             fold(note("The key is never in the repository, the database or an environment variable. Only this job makes it. An encrypted value is bound to its table, column and row key: a renamed table or column needs re-encryption.")))) : waiting(),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("the database holds only scrambled values, and only the application with the key can read them. Next: using the column.", "GDPR Article 32(1), security of processing"),
         el("p", { className: "small mb-0 mt-2", textContent: "Not built here: a second column can hold a keyed hash of the value (a short code made from it with a secret key), so two rows can be matched without decrypting." }),
       ];
@@ -704,7 +707,7 @@ const SCENES = [
             rev && (rev.refused ? verdict(false, rev.refused) : verdict(true, "Revealed: " + rev.value + ". An audit line (a recorded entry that says who read what, and why) was written first: " + rev.audit.actor + " did " + rev.audit.action + " on " + rev.audit.table + "." + rev.audit.column + ", row " + rev.audit.rowId + ", for " + rev.audit.purpose.replaceAll("_", " ") + ", at " + timeOf(rev.audit.at) + ". The value is not in the line.")),
             note("A purpose is a reason picked from a fixed list of three; the database refuses any other. The demo has no sign-in, so every reveal names one made-up user."),
             fold(note("The audit line is written before the value is opened, in one transaction (steps that all happen or none do): a failed write means nothing is opened. The purposes are fixed in the database and in the program, and change together.")))) : waiting(),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("the number can still be read, but only for a stated reason, and every read leaves a record. The application encrypts; the database tests only the shape.", "GDPR Article 32(1), security of processing"),
       ];
     },
@@ -738,7 +741,7 @@ const SCENES = [
             el("div", {}, actButton("Change a contact person", async () => { memory.changed = await call("POST", "/api/trail/change"); })),
             line ? [quietText(done ? "The line the trigger wrote:" : "Newest line of the trail:"), lineTable(line)] : quietText("The trail has no line yet."),
             note("The button changes phone (personal) and active (not personal, so its values show)."))) : waiting(),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("the trail still shows who changed what and when, without a second copy of anyone's phone number. The trail grows: next, its archive.", "GDPR Article 5(1)(c), data minimisation"),
       ];
     },
@@ -802,7 +805,7 @@ const SCENES = [
                 return el("tr", {}, ...[f.tenant + "/" + f.month + "/" + f.name, shortSum(f.checksum), now ? shortSum(now.checksum) + " same" : "deleted"].map(v => el("td", { className: "py-0 small" }, v)));
               }), "mb-0")),
             ]))) : waiting(),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("old trail lines leave the database after the keep period, and a departing customer's files can be deleted in one step.", "GDPR Article 5(1)(e), storage limitation"),
       ];
     },
@@ -844,7 +847,7 @@ const SCENES = [
                   el("th", { className: "py-0 text-nowrap", scope: "row", textContent: k }), el("td", { className: "py-0", textContent: v }))))) : null),
             ],
             note("An event is a line of the same trail table as the changes, so it is exported and deleted with it."))) : waiting(),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("reads can be audited without keeping what was searched for. Next: what a log line can leak.", "GDPR Article 25(2), data protection by default"),
       ];
     },
@@ -880,7 +883,7 @@ const SCENES = [
               fold(monoLines(logRows(lg.lines), "small")),
             ],
             note("The masking is in the marked types themselves (personal.Text and the others), so it does not depend on each log call."))),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("an accidental log line cannot print a marked value. Only a deliberate Reveal() can, and the next scene catches that.", "GDPR Article 25(2), data protection by default"),
       ];
     },
@@ -909,7 +912,7 @@ const SCENES = [
                 monoLines([...ck.findings.map(f => ck.file + ":" + f.line + ": " + f.call), "LOG CHECK FAILED: " + plural(ck.findings.length, "log call", "log calls") + " call Reveal() or Open(...) in their arguments"])),
             ],
             note("The check matches method names, not types. Its misses and false alarms are listed in the package comment of go/internal/logcheck."))),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("this is a check that really runs in the build: a line that prints a value in the clear does not reach a release unnoticed. Proof on a terminal: make log-check.", "GDPR Article 25(2), data protection by default"),
       ];
     },
@@ -989,7 +992,7 @@ const SCENES = [
                   note("Unchanged: " + unchanged.join(", ") + ". A marked field shows only whether it holds a value."),
                 ] : [])),
             ])) : waiting(),
-        ranCard((memory.ran || {})[current]),
+        ranCard(),
         means("personal data leaves on time by rule, while the rest of the record stays for statistics. Every period is invented; the real ones are for the team and the customer to decide.", "GDPR Article 5(1)(e), storage limitation"),
       ];
     },

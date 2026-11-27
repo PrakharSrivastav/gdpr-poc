@@ -94,9 +94,9 @@ services:
       DB_USER: poc_app
       DB_PASSWORD: local_dummy_app
 
-# The stand-in for a key service: only web and go-demo mount it. It is not in the repo or in the database.
-# The stand-in for a storage bucket: only web and go-demo mount it. The database never sees it.
 volumes:
   gdpr_poc_data:
+  # The stand-in for a key service: only web and go-demo mount it. It is not in the repo or in the database.
   gdpr_poc_keys:
+  # The stand-in for a storage bucket: only web and go-demo mount it. The database never sees it.
   gdpr_poc_archive:

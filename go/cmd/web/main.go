@@ -13,7 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -107,34 +106,15 @@ func main() {
 	mux.HandleFunc("GET /api/trail", a.asJSON(a.trail))
 	mux.HandleFunc("POST /api/trail/change", a.asJSON(a.trailChange))
 	mux.HandleFunc("GET /api/archive", a.asJSON(a.archive))
-	mux.HandleFunc("POST /api/archive/export", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		a.asJSON(func(ctx context.Context) (any, error) { return a.export(ctx, q) })(w, r)
-	})
-	mux.HandleFunc("POST /api/archive/leave", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		a.asJSON(func(ctx context.Context) (any, error) { return a.leave(ctx, q) })(w, r)
-	})
+	mux.HandleFunc("POST /api/archive/export", a.asJSON(a.export))
+	mux.HandleFunc("POST /api/archive/leave", a.asJSON(a.leave))
 	mux.HandleFunc("GET /api/retention", a.asJSON(a.retention))
-	mux.HandleFunc("POST /api/retention/run", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		a.asJSON(func(ctx context.Context) (any, error) { return a.retentionRun(ctx, q) })(w, r)
-	})
+	mux.HandleFunc("POST /api/retention/run", a.asJSON(a.retentionRun))
 	mux.HandleFunc("GET /api/gap3", a.asJSON(a.gap3))
-	mux.HandleFunc("POST /api/gap3/search", func(w http.ResponseWriter, r *http.Request) {
-		var in searchRequest
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil {
-			http.Error(w, "the search is a JSON body with table, column, text and purpose", http.StatusBadRequest)
-			return
-		}
-		a.asJSON(func(ctx context.Context) (any, error) { return a.search(ctx, in) })(w, r)
-	})
+	mux.HandleFunc("POST /api/gap3/search", a.asJSON(a.search))
 	mux.HandleFunc("POST /api/gap3/log", a.asJSON(a.maskedLog))
 	mux.HandleFunc("POST /api/gap3/check", a.asJSON(a.logCheck))
-	mux.HandleFunc("POST /api/gap2/reveal", func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		a.asJSON(func(ctx context.Context) (any, error) { return a.reveal(ctx, q) })(w, r)
-	})
+	mux.HandleFunc("POST /api/gap2/reveal", a.asJSON(a.reveal))
 
 	srv := &http.Server{Addr: addr, Handler: guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("web demo on %s", addr)
@@ -160,8 +140,10 @@ func fromLoopback(r *http.Request) bool {
 	return err == nil && net.ParseIP(host).IsLoopback()
 }
 
-// asJSON answers with the value as JSON, or with the error as text and status 500.
-func (a *app) asJSON(f func(context.Context) (any, error)) http.HandlerFunc {
+// asJSON answers with the value as JSON. A failed request answers status 500 with the error as text; when the
+// request has a recorder, as JSON with the error and what ran, so a job that changed something before it failed
+// still shows its steps.
+func (a *app) asJSON(f func(context.Context, *http.Request) (any, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			a.mu.Lock()
@@ -173,9 +155,15 @@ func (a *app) asJSON(f func(context.Context) (any, error)) http.HandlerFunc {
 		if r.Method == http.MethodPost {
 			ctx, ran = actions.WithRecorder(ctx)
 		}
-		v, err := f(ctx)
+		v, err := f(ctx, r)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			if ran == nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(map[string]any{"error": err.Error(), "ran": ran.List()})
 			return
 		}
 		if ran != nil {
@@ -205,8 +193,16 @@ func withRan(v any, ran []actions.Ran) (any, error) {
 	return obj, nil
 }
 
+// refusal answers a refusal as 200 with a "refused" text: it is an expected answer, not a failure.
+func refusal(res any, err error) (any, error) {
+	if errors.Is(err, actions.ErrRefused) {
+		return map[string]string{"refused": err.Error()}, nil
+	}
+	return res, err
+}
+
 // state is ready only when the migrations have run, so the page can tell "database not ready" from an error.
-func (a *app) state(ctx context.Context) (any, error) {
+func (a *app) state(ctx context.Context, _ *http.Request) (any, error) {
 	inv, err := actions.Inventory(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -222,7 +218,7 @@ func (a *app) state(ctx context.Context) (any, error) {
 	return map[string]any{"ready": true, "personalColumns": len(inv), "applied": applied}, nil
 }
 
-func (a *app) inventory(ctx context.Context) (any, error) {
+func (a *app) inventory(ctx context.Context, _ *http.Request) (any, error) {
 	rows, err := actions.Inventory(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -235,20 +231,20 @@ func (a *app) inventory(ctx context.Context) (any, error) {
 	return map[string]any{"query": actions.InventoryQuery, "view": view, "rows": rows}, nil
 }
 
-func (a *app) change(context.Context) (any, error) {
+func (a *app) change(context.Context, *http.Request) (any, error) {
 	sql, err := actions.DemoChange(a.dbDir)
 	return map[string]string{"sql": sql}, err
 }
 
-func (a *app) checkDemo(ctx context.Context) (any, error) {
+func (a *app) checkDemo(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.CheckAfterDemoMigration(ctx, a.migURL, a.dbDir)
 }
 
-func (a *app) markExisting(ctx context.Context) (any, error) {
+func (a *app) markExisting(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.MarkExisting(ctx, a.migURL)
 }
 
-func (a *app) plainGo(ctx context.Context) (any, error) {
+func (a *app) plainGo(ctx context.Context, _ *http.Request) (any, error) {
 	modes, err := actions.PlainStrings(ctx, a.pool)
 	return map[string]any{"modes": modes}, err
 }
@@ -276,7 +272,7 @@ func revealed(s interface {
 // The values are read with Reveal() so the scene can show what is stored: that is acceptable here because the
 // data is invented and the page is on loopback only. The work order columns are named here because the
 // scene contrasts a typed name with an actor; the conversion itself names none.
-func (a *app) actors(ctx context.Context) (any, error) {
+func (a *app) actors(ctx context.Context, _ *http.Request) (any, error) {
 	counts, err := actions.ActorCounts(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -301,17 +297,17 @@ func (a *app) actors(ctx context.Context) (any, error) {
 	return map[string]any{"query": actions.ActorQuery, "columns": counts, "workOrders": orders}, nil
 }
 
-func (a *app) convert(ctx context.Context) (any, error) {
+func (a *app) convert(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.ConvertActors(ctx, a.migURL, a.dbDir, a.storeURL)
 }
 
-func (a *app) tryEmail(ctx context.Context) (any, error) {
+func (a *app) tryEmail(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.TryEmail(ctx, a.migURL)
 }
 
 // gap2 answers what the gap 2 scenes read: the first row of every table with data about someone other than the
 // user, the columns of the encrypted type with their counts, the masked list and the purposes.
-func (a *app) gap2(ctx context.Context) (any, error) {
+func (a *app) gap2(ctx context.Context, _ *http.Request) (any, error) {
 	stored, err := actions.StoredRows(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -327,16 +323,17 @@ func (a *app) gap2(ctx context.Context) (any, error) {
 	return map[string]any{"query": actions.EncryptedQuery, "stored": stored, "columns": counts, "masked": masked, "purposes": actions.Purposes}, nil
 }
 
-func (a *app) encrypt(ctx context.Context) (any, error) {
+func (a *app) encrypt(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.EncryptColumns(ctx, a.migURL, a.dbDir, a.keyPath)
 }
 
-func (a *app) tryReadable(ctx context.Context) (any, error) {
+func (a *app) tryReadable(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.TryReadable(ctx, a.migURL)
 }
 
-// reveal answers a refusal as 200 with a "refused" text: it is an expected answer, not a failure.
-func (a *app) reveal(ctx context.Context, q url.Values) (any, error) {
+// reveal answers a refusal as 200 with a "refused" text, like every handler that can refuse.
+func (a *app) reveal(ctx context.Context, r *http.Request) (any, error) {
+	q := r.URL.Query()
 	row, err := strconv.ParseInt(q.Get("row"), 10, 64)
 	if err != nil {
 		return map[string]string{"refused": "the row must be a number"}, nil
@@ -346,15 +343,11 @@ func (a *app) reveal(ctx context.Context, q url.Values) (any, error) {
 		return nil, err
 	}
 	actions.Note(ctx, "read the key file in the key volume; the value is opened in the program, the database never sees the key")
-	res, err := actions.Reveal(ctx, a.pool, key, q.Get("table"), q.Get("column"), row, q.Get("purpose"))
-	if errors.Is(err, actions.ErrRefused) {
-		return map[string]string{"refused": err.Error()}, nil
-	}
-	return res, err
+	return refusal(actions.Reveal(ctx, a.pool, key, q.Get("table"), q.Get("column"), row, q.Get("purpose")))
 }
 
 // retention answers the rules as stored and the tables with marked fields and no rule. It reads only.
-func (a *app) retention(ctx context.Context) (any, error) {
+func (a *app) retention(ctx context.Context, _ *http.Request) (any, error) {
 	rules, err := actions.RetentionRules(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -368,21 +361,18 @@ func (a *app) retention(ctx context.Context) (any, error) {
 
 // retentionRun applies the rules for real. asOf is the demo aid; a bad date is answered as 200 with "refused", like reveal.
 // The answer holds no value of a marked field: a run is no read event, and the page must not make one.
-func (a *app) retentionRun(ctx context.Context, q url.Values) (any, error) {
-	rep, err := actions.Retention(ctx, a.migURL, q.Get("asOf"), true)
-	if errors.Is(err, actions.ErrRefused) {
-		return map[string]string{"refused": err.Error()}, nil
-	}
+func (a *app) retentionRun(ctx context.Context, r *http.Request) (any, error) {
+	rep, err := actions.Retention(ctx, a.migURL, r.URL.Query().Get("asOf"), true)
 	// A table that failed leaves the tables before it committed: the page gets that report with the error.
-	if err != nil && rep.Error != "" {
+	if err != nil && rep.Error != "" && !errors.Is(err, actions.ErrRefused) {
 		return rep, nil
 	}
-	return rep, err
+	return refusal(rep, err)
 }
 
 // gap3 answers what the page of the reads needs: the two fields of the demo with the mark the catalogue gives them
 // now, the purposes and the user who acts.
-func (a *app) gap3(ctx context.Context) (any, error) {
+func (a *app) gap3(ctx context.Context, _ *http.Request) (any, error) {
 	fields, err := actions.SearchChoices(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -400,15 +390,15 @@ type searchRequest struct {
 
 // search answers a refusal as 200 with a "refused" text, like reveal. The customer is the one of the demo user: a
 // request cannot name another.
-func (a *app) search(ctx context.Context, in searchRequest) (any, error) {
-	res, err := actions.Search(ctx, a.pool, actions.DemoTenant, actions.DemoUser, in.Table, in.Column, in.Text, in.Purpose)
-	if errors.Is(err, actions.ErrRefused) {
-		return map[string]string{"refused": err.Error()}, nil
+func (a *app) search(ctx context.Context, r *http.Request) (any, error) {
+	var in searchRequest
+	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&in); err != nil {
+		return map[string]string{"refused": "the search is a JSON body with table, column, text and purpose"}, nil
 	}
-	return res, err
+	return refusal(actions.Search(ctx, a.pool, actions.DemoTenant, actions.DemoUser, in.Table, in.Column, in.Text, in.Purpose))
 }
 
-func (a *app) maskedLog(ctx context.Context) (any, error) {
+func (a *app) maskedLog(ctx context.Context, _ *http.Request) (any, error) {
 	lines, err := actions.MaskedLogging(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -417,7 +407,7 @@ func (a *app) maskedLog(ctx context.Context) (any, error) {
 }
 
 // logCheck runs the build check on its bad example, which the binary carries.
-func (a *app) logCheck(ctx context.Context) (any, error) {
+func (a *app) logCheck(ctx context.Context, _ *http.Request) (any, error) {
 	found, err := logcheck.CheckSource("bad.go", logcheck.BadExample)
 	if err != nil {
 		return nil, err
@@ -428,7 +418,7 @@ func (a *app) logCheck(ctx context.Context) (any, error) {
 
 // trail answers what the trail page reads: what a copy-everything trigger would store for one change (built in
 // memory from a SELECT, nothing is written) and the newest line of the real trail.
-func (a *app) trail(ctx context.Context) (any, error) {
+func (a *app) trail(ctx context.Context, _ *http.Request) (any, error) {
 	cp, err := actions.TrailIllustration(ctx, a.pool)
 	if err != nil {
 		return nil, err
@@ -440,31 +430,27 @@ func (a *app) trail(ctx context.Context) (any, error) {
 	return map[string]any{"copy": cp, "last": last}, nil
 }
 
-func (a *app) trailChange(ctx context.Context) (any, error) {
+func (a *app) trailChange(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.ChangeContact(ctx, a.pool)
 }
 
-func (a *app) archive(ctx context.Context) (any, error) {
+func (a *app) archive(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.ReadArchive(ctx, a.pool, a.archiveDir)
 }
 
 // export answers a bad keepDays as 200 with a "refused" text, like reveal.
-func (a *app) export(ctx context.Context, q url.Values) (any, error) {
-	days, err := strconv.Atoi(q.Get("keepDays"))
+func (a *app) export(ctx context.Context, r *http.Request) (any, error) {
+	days, err := strconv.Atoi(r.URL.Query().Get("keepDays"))
 	if err != nil || days < 0 {
 		return map[string]string{"refused": "keepDays must be a number of days, zero or more"}, nil
 	}
 	return actions.ExportTrail(ctx, a.migURL, a.archiveDir, days)
 }
 
-func (a *app) leave(ctx context.Context, q url.Values) (any, error) {
-	tenant, err := strconv.ParseInt(q.Get("tenant"), 10, 64)
+func (a *app) leave(ctx context.Context, r *http.Request) (any, error) {
+	tenant, err := strconv.ParseInt(r.URL.Query().Get("tenant"), 10, 64)
 	if err != nil {
 		return map[string]string{"refused": "the customer must be a number"}, nil
 	}
-	res, err := actions.LeaveArchive(ctx, a.archiveDir, tenant)
-	if errors.Is(err, actions.ErrRefused) {
-		return map[string]string{"refused": err.Error()}, nil
-	}
-	return res, err
+	return refusal(actions.LeaveArchive(ctx, a.archiveDir, tenant))
 }

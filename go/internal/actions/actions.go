@@ -177,13 +177,17 @@ func MarkExisting(ctx context.Context, migURL string) (MarkResult, error) {
 		if _, err := tx.Exec(ctx, "INSERT INTO mark_existing_demo SELECT g, 'note ' || g FROM generate_series(1, $1) g", rows); err != nil {
 			return err
 		}
+		filenode := func() (n int64, err error) {
+			err = tx.QueryRow(ctx, "SELECT pg_relation_filenode('mark_existing_demo')::int8").Scan(&n)
+			return
+		}
 		for _, stmt := range []string{
 			"ALTER TABLE mark_existing_demo ALTER COLUMN note TYPE personal_text",
 			"ALTER TABLE mark_existing_demo ADD CONSTRAINT note_length CHECK (char_length(note) <= 100) NOT VALID",
 			"ALTER TABLE mark_existing_demo VALIDATE CONSTRAINT note_length",
 		} {
-			var before, after *int64
-			if err := tx.QueryRow(ctx, "SELECT pg_relation_filenode('mark_existing_demo')::int8").Scan(&before); err != nil {
+			before, err := filenode()
+			if err != nil {
 				return err
 			}
 			start := time.Now()
@@ -191,10 +195,11 @@ func MarkExisting(ctx context.Context, migURL string) (MarkResult, error) {
 				return err
 			}
 			ms := float64(time.Since(start).Microseconds()) / 1000
-			if err := tx.QueryRow(ctx, "SELECT pg_relation_filenode('mark_existing_demo')::int8").Scan(&after); err != nil {
+			after, err := filenode()
+			if err != nil {
 				return err
 			}
-			res.Steps = append(res.Steps, Step{Statement: stmt, Rewritten: *before != *after, Ms: ms})
+			res.Steps = append(res.Steps, Step{Statement: stmt, Rewritten: before != after, Ms: ms})
 		}
 		// A failed statement aborts the transaction, so the try runs in a savepoint.
 		sp, err := tx.Begin(ctx)

@@ -11,7 +11,8 @@ import (
 )
 
 // Ran is one thing a request did, in the order it did it: a statement with the database's reply, or a plain line
-// for work that is not SQL. A statement keeps its placeholders and never holds an argument or a returned value.
+// for work that is not SQL. A statement keeps its placeholders and never holds an argument or a returned value;
+// the one exception is a made-up test value written in the statement text itself (TryEmail, TryReadable).
 type Ran struct {
 	SQL   string `json:"sql,omitempty"`
 	Line  string `json:"line,omitempty"`
@@ -90,11 +91,10 @@ func (Tracer) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQuery
 }
 
 func (Tracer) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryEndData) {
-	r, i := recorderOf(ctx), 0
-	if idx, ok := ctx.Value(entryKey{}).(int); !ok || r == nil {
+	r := recorderOf(ctx)
+	i, ok := ctx.Value(entryKey{}).(int)
+	if r == nil || !ok {
 		return
-	} else {
-		i = idx
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
