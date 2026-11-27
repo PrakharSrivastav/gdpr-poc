@@ -108,6 +108,11 @@ func main() {
 		q := r.URL.Query()
 		a.asJSON(func(ctx context.Context) (any, error) { return a.leave(q) })(w, r)
 	})
+	mux.HandleFunc("GET /api/retention", a.asJSON(a.retention))
+	mux.HandleFunc("POST /api/retention/run", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		a.asJSON(func(ctx context.Context) (any, error) { return a.retentionRun(ctx, q) })(w, r)
+	})
 	mux.HandleFunc("GET /api/gap3", a.asJSON(a.gap3))
 	mux.HandleFunc("POST /api/gap3/search", func(w http.ResponseWriter, r *http.Request) {
 		var in searchRequest
@@ -301,6 +306,33 @@ func (a *app) reveal(ctx context.Context, q url.Values) (any, error) {
 		return map[string]string{"refused": err.Error()}, nil
 	}
 	return res, err
+}
+
+// retention answers the rules as stored and the tables with marked fields and no rule. It reads only.
+func (a *app) retention(ctx context.Context) (any, error) {
+	rules, err := actions.RetentionRules(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	none, kept, err := actions.RetentionGaps(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"rules": rules, "noDecision": none, "keptElsewhere": kept, "placeholder": actions.StripPlaceholder}, nil
+}
+
+// retentionRun applies the rules for real. asOf is the demo aid; a bad date is answered as 200 with "refused", like reveal.
+// The answer holds no value of a marked field: a run is no read event, and the page must not make one.
+func (a *app) retentionRun(ctx context.Context, q url.Values) (any, error) {
+	rep, err := actions.Retention(ctx, a.migURL, q.Get("asOf"), true)
+	if errors.Is(err, actions.ErrRefused) {
+		return map[string]string{"refused": err.Error()}, nil
+	}
+	// A table that failed leaves the tables before it committed: the page gets that report with the error.
+	if err != nil && rep.Error != "" {
+		return rep, nil
+	}
+	return rep, err
 }
 
 // gap3 answers what the page of the reads needs: the two fields of the demo with the mark the catalogue gives them

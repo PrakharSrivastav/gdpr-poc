@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"os"
 	"slices"
@@ -253,7 +254,75 @@ func auditLeave(args []string) error {
 	return nil
 }
 
+// retention applies the deletion rules. Without -apply it only reports: the same statements run and roll back.
+func retention(args []string) error {
+	fs := flag.NewFlagSet("retention", flag.ContinueOnError)
+	apply := fs.Bool("apply", false, "delete and strip for real; without it the job only reports")
+	asOf := fs.String("as-of", "", "demo aid: look ahead to this date (YYYY-MM-DD) so more rows fall due; empty is today")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	v, err := env("MIGRATOR_URL")
+	if err != nil {
+		return err
+	}
+	heading("Deletion in time")
+	fmt.Println("Every period below is invented for the demo: the law and the customer agreement set the real ones.")
+	if *asOf != "" {
+		fmt.Printf("As of %s: a demo aid so that more rows fall due. A real run counts from today.\n", *asOf)
+	}
+	if *apply {
+		fmt.Println("Mode: apply (rows are deleted and stripped).")
+	} else {
+		fmt.Println("Mode: dry run (the work is done and rolled back, so it takes the same locks and time as a real run; nothing is changed; add APPLY=1 to apply).")
+	}
+	rep, runErr := actions.Retention(context.Background(), v[0], *asOf, *apply)
+	if len(rep.Tables) == 0 && runErr != nil {
+		return runErr
+	}
+	fmt.Printf("\n%-16s %-20s %-9s %-7s %4s %8s %9s %9s %13s\n", "table", "starts at", "period", "ending", "due", "deleted", "stripped", "held back", "already empty")
+	for _, t := range rep.Tables {
+		fmt.Printf("%-16s %-20s %-9s %-7s %4d %8d %9d %9d %13d\n", t.Table, t.StartColumn, t.Period, t.Ending, t.Due, t.Deleted, t.Stripped, t.HeldBack, t.AlreadyEmpty)
+	}
+	for _, t := range rep.Tables {
+		if t.HeldBack > 0 {
+			fmt.Printf("%s: %d held back, still pointed at through %s; the job never cascades\n", t.Table, t.HeldBack, strings.Join(t.HeldBy, ", "))
+		}
+		if t.AlreadyEmpty > 0 {
+			fmt.Printf("%s: %d rows past the period hold no personal value (stripped before, or never held one): not touched\n", t.Table, t.AlreadyEmpty)
+		}
+		if t.Sample != nil {
+			fmt.Printf("%s: personal fields from the marks: %s (NOT NULL fields get %q)\n", t.Table, strings.Join(t.Fields, ", "), actions.StripPlaceholder)
+			fmt.Printf("  the statement: %s\n  parameters: %s\n", t.Statement, t.Parameters)
+		}
+	}
+	for _, t := range rep.NoDecision {
+		fmt.Printf("no decision yet: %s holds marked fields and has no rule; nothing was touched there\n", t)
+	}
+	for _, k := range rep.KeptElsewhere {
+		fmt.Printf("%s has no rule here: %s\n", k.Table, k.How)
+	}
+	if runErr != nil {
+		if *apply {
+			fmt.Println("The run stopped. The tables listed above are finished and committed; the table in the error is unchanged. Run it again to finish.")
+		}
+		return runErr
+	}
+	switch {
+	case rep.Changed() == 0:
+		fmt.Println("Nothing was changed.")
+	case rep.Applied:
+		fmt.Printf("Changed %d rows. A second run changes nothing.\n", rep.Changed())
+	default:
+		fmt.Printf("Dry run: %d rows would change. Nothing was changed.\n", rep.Changed())
+	}
+	return nil
+}
+
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "retention" {
+		return retention(os.Args[2:])
+	}
 	if len(os.Args) > 1 && os.Args[1] == "audit-export" {
 		return auditExport(os.Args[2:])
 	}
@@ -347,6 +416,15 @@ func run() error {
 	fmt.Println("the line holds neither the search text nor a returned value")
 	fmt.Printf("a search of %s.%s (not marked) found %d rows and wrote no line\n", sp.Unmarked.Table, sp.Unmarked.Column, len(sp.Unmarked.Rows))
 	fmt.Printf("the same search for the other customer found %d other rows: a search never crosses the customer\n", sp.OtherTenantRows)
+
+	heading("7. A row past its period is stripped")
+	sr, err := actions.StripCheck(ctx, migURL)
+	if err != nil {
+		return fmt.Errorf("strip: %w", err)
+	}
+	fmt.Printf("a %s row %d was made with its start event twice the period back, then stripped (rolled back):\n  %s\n  parameters: %s\n", sr.Table, sr.RowID, sr.Statement, sr.Parameters)
+	fmt.Printf("one statement emptied: %s\n", strings.Join(sr.Emptied, ", "))
+	fmt.Printf("the other fields are the same as before: %s\n", strings.Join(sr.Kept, ", "))
 	return nil
 }
 

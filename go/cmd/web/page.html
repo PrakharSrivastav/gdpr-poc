@@ -40,7 +40,7 @@ const GAPS = [
   { name: "Who did it", fix: "gap1_actor_no_email.sql" },
   { name: "Contact data of other people", fix: "gap2_encrypted_validated.sql", label: "one level shown" },
   { name: "Logs", label: "shown in this session", seen: () => Boolean(memory.searched && memory.logged && memory.logChecked) },
-  { name: "Deletion in time" },
+  { name: "Deletion in time", label: "a thin slice shown", seen: () => Boolean(memory.retained && !memory.retained.refused && !memory.retained.error) },
   { name: "Showing what was decided" },
 ];
 const LAW = "https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng";
@@ -154,6 +154,17 @@ const showValue = v => v === undefined ? "–" : typeof v === "string" ? v : JSO
 const fieldLines = detail => Object.entries((detail && detail.fields) || {}).map(([name, v]) => v.personal
   ? name + ": changed, no value kept"
   : name + ": " + ("old" in v ? showValue(v.old) : "–") + " → " + ("new" in v ? showValue(v.new) : "–"));
+
+// The names of the fields a line holds: all of them when they fit, else the first ones and "+N more". A line with no
+// fields (a search) shows its detail cut short; an empty detail is a dash.
+function fieldNames(detail) {
+  if (!detail) return "–";
+  const names = Object.keys(JSON.parse(detail).fields || {});
+  if (!names.length) return detail.length > 40 ? detail.slice(0, 40) + "…" : detail;
+  let shown = names.length;
+  while (shown > 1 && names.slice(0, shown).join(", ").length + (shown < names.length ? 9 : 0) > 40) shown--;
+  return names.slice(0, shown).join(", ") + (shown < names.length ? " +" + (names.length - shown) + " more" : "");
+}
 
 const timeOf = at => new Date(at).toLocaleTimeString("en-GB");
 
@@ -485,7 +496,7 @@ const SCENES = [
     draw: () => {
       const a = memory.archive, run = memory.exported, left = memory.left;
       const customers = a ? [...new Set(a.files.map(f => f.tenant))] : [];
-      const head4 = run && run.head ? run.head.slice(1, 3).map(r => ({ id: r[0], actor: r[3], action: r[4], table: r[5], row: r[7], fields: r[9] ? fieldLines(JSON.parse(r[9])).join("; ") || r[9] : "–" })) : [];
+      const head4 = run && run.head ? run.head.slice(1, 3).map(r => ({ id: r[0], actor: r[3], action: r[4], table: r[5], row: r[7], fields: fieldNames(r[9]) })) : [];
       // The choice stays in the list after its folder is gone, so a second press answers that there is no folder.
       const options = [...new Set([...customers, ...(memory.tenant ? [Number(memory.tenant)] : [])])].sort((x, y) => x - y);
       return [
@@ -595,6 +606,65 @@ const SCENES = [
             ]))) : waiting(),
         el("p", { className: "small mt-1 mb-0", textContent: "The check matches method names, not types. Its misses and false alarms are listed in the package comment of go/internal/logcheck." }),
         el("p", { className: "small mb-0", textContent: "These events sit in the same trail, so they are exported and deleted with it." }),
+      ];
+    },
+  },
+  {
+    gap: 3,
+    load: async () => { memory.retention = await call("GET", "/api/retention"); },
+    draw: () => {
+      const r = memory.retention, run = memory.retained && !memory.retained.refused ? memory.retained : null;
+      const asOfDate = n => { const d = new Date(); d.setFullYear(d.getFullYear() + n); return d.toISOString().slice(0, 10); };
+      const choices = [[0, "Today"], [1, "One year from now"], [3, "Three years from now"]];
+      const years = Number(memory.asOfYears || 0);
+            const sample = run && run.tables.find(t => t.sample);
+      const changed = sample ? Object.keys(sample.sample.before).filter(k => JSON.stringify(sample.sample.before[k]) !== JSON.stringify(sample.sample.after[k])) : [];
+      const unchanged = sample ? Object.keys(sample.sample.before).filter(k => !changed.includes(k)) : [];
+      const td = (v, cls) => el("td", { className: "py-0 small " + (cls || ""), textContent: v });
+      // A name may break only after an underscore, never inside a word.
+      const tdWords = v => el("td", { className: "py-0 small" }, ...v.split("_").flatMap((p, i) => i ? ["_", el("wbr"), p] : [p]));
+      return [
+        ...head("Gap 4 · Deletion in time", "A period on the record, not on the field",
+          "Personal data is kept no longer than needed. Removing data in time needs a rule the system can act on.", articleLink("GDPR Article 5(1)(e), storage limitation")),
+        r ? el("div", { className: "row g-2" },
+          el("div", { className: "col-3" }, card("The idea", "h-100",
+            el("ol", { className: "small ps-3 mb-0" },
+              el("li", { className: "mb-1", textContent: "When data is no longer needed, something has to remove it, and that needs a rule the system can act on." }),
+              el("li", { className: "mb-1", textContent: "A period written on each field cannot be acted on: a row would empty bit by bit." }),
+              el("li", { className: "mb-1", textContent: "So the period belongs to the record: the event that starts the clock (a work order is closed, a relation ends), how long to keep it after that, and one ending. Delete the row, or strip it: empty every personal field in one step and keep the rest." }),
+              el("li", { textContent: "The law and the customer agreement set the period, not a developer. Every period in this demo is invented." })))),
+          el("div", { className: "col-4" }, card("The rules as stored", "h-100",
+            table(["Table", "Starts at", "Period (invented)", "Then"], r.rules.map(x => el("tr", {},
+              tdWords(x.table), tdWords(x.startColumn), td(x.period, "text-nowrap"), td(x.ending, "text-nowrap"))), "small"),
+            note("A rule is refused when its table or start column does not exist, when the table has no marked field for the person the record is about, or when another job keeps its period. A row whose start event is empty is never touched: its clock has not started."),
+            note("A rule is a decision of the team, changed by a migration, not by the running application."),
+            note("A strip keeps the record's pointers to other records: a contact person still pointed at by a stripped work order stays held back until the team decides what releases it."),
+            el("p", { className: "small fw-bold mb-0", textContent: "No decision yet" }),
+            el("p", { className: "small mb-1", textContent: r.noDecision.length ? r.noDecision.join(", ") + ": marked fields and no rule. The job reports it and touches nothing." : "None: every table with marked fields has a rule." }),
+            ...r.keptElsewhere.map(k => note(k.table + " has no rule here: " + k.how + ".")))),
+          el("div", { className: "col-5" }, card("The deletion job", "h-100",
+            el("div", { className: "d-flex gap-2 align-items-center mb-1" },
+              el("select", { id: "asOf", className: "form-select form-select-sm w-auto", disabled: busy, ariaLabel: "As of", onchange: e => { memory.asOfYears = e.target.value; render(); } },
+                ...choices.map(([n, text]) => el("option", { value: n, selected: n === years, textContent: text }))),
+              actButton("Run the deletion job", async () => {
+                const y = Number(memory.asOfYears || 0);
+                memory.retained = await call("POST", "/api/retention/run" + (y ? "?asOf=" + asOfDate(y) : ""));
+              })),
+            note("The button changes the made-up rows for real." + (years ? " A later date is a demo aid so that more rows fall due." : "")),
+            ...(!run ? [quietText("Not run yet.")] : [
+              table(["Table", "Past period", "Deleted", "Stripped", "Held back"], run.tables.map(t => el("tr", {},
+                td(t.table, "text-nowrap"), td(t.due), td(t.deleted), td(t.stripped), td(t.heldBack)))),
+              ...run.tables.filter(t => t.heldBack > 0).map(t => note(plural(t.heldBack, "row", "rows") + " of " + t.table + " held back: still pointed at through " + t.heldBy.join(", ") + ". The job does not force it.")),
+              ...run.tables.filter(t => t.alreadyEmpty > 0).map(t => note(plural(t.alreadyEmpty, "row", "rows") + " of " + t.table + " past the period hold no personal value (stripped before, or never held one): not touched.")),
+              run.error ? note("The run stopped: " + run.error + ". The tables listed are finished; the failed table is unchanged. Run again to finish.") : run.tables.every(t => t.deleted + t.stripped === 0) ? note("Nothing was changed.") : null,
+              ...(sample ? [
+                el("p", { className: "small fw-bold mt-1 mb-0", textContent: "One stripped record: " + sample.table + ", row " + sample.sample.rowId }),
+                table(["Field", "Before", "After"], changed.map(k => el("tr", {},
+                  td(k, "text-nowrap"), td(sample.sample.before[k], "text-nowrap"), td(sample.sample.after[k], "text-nowrap")))),
+                note("Unchanged: " + unchanged.join(", ") + ". A marked field shows only whether it holds a value."),
+              ] : []),
+            ]),
+            note("The job asks the list of marked fields which fields to empty; no field name is written in the job.")))) : waiting(),
       ];
     },
   },
