@@ -37,11 +37,26 @@
 <script src="static/bootstrap.bundle.min.js"></script>
 <script>
 const GAPS = [
-  { name: "Who did it", fix: "gap1_actor_no_email.sql" },
-  { name: "Contact data of other people", fix: "gap2_encrypted_validated.sql", label: "one level shown" },
-  { name: "Logs", label: "shown in this session", seen: () => Boolean(memory.searched && memory.logged && memory.logChecked) },
-  { name: "Deletion in time", label: "a thin slice shown", seen: () => Boolean(memory.retained && !memory.retained.refused && !memory.retained.error) },
-  { name: "Showing what was decided" },
+  { name: "Who did it", fix: "gap1_actor_no_email.sql",
+    law: 'Personal data is "limited to what is necessary".', article: "Article 5(1)(c), data minimisation",
+    way: "A record names the user by id only; a screen that needs the e-mail asks the user store.",
+    scenes: "scenes 7 and 8" },
+  { name: "Contact data of other people", fix: "gap2_encrypted_validated.sql", label: "one level shown",
+    law: '"a level of security appropriate to the risk".', article: "Article 32(1)",
+    way: "A level per kind of data, decided and written down: limited access, masked with a reveal, or encrypted.",
+    scenes: "scenes 9 and 10" },
+  { name: "Logs", label: "shown in this session", seen: () => Boolean(memory.searched && memory.logged && memory.logChecked),
+    law: 'By default, only the data "necessary for each specific purpose", including its "accessibility".', article: "Article 25(2)",
+    way: "One logging rule, the user named by id, and a check that fails the build.",
+    scenes: "scene 13" },
+  { name: "Deletion in time", label: "a thin slice shown", seen: () => Boolean(memory.retained && !memory.retained.refused && !memory.retained.error),
+    law: 'Kept "for no longer than is necessary for the purposes".', article: "Article 5(1)(e), storage limitation",
+    way: "A period per record, and a job that removes the person when it ends.",
+    scenes: "scenes 11, 12 and 14" },
+  { name: "Showing what was decided",
+    law: 'We must "be able to demonstrate compliance".', article: "Article 5(2), accountability",
+    way: "One written rule, checked in the build, and one list of every personal field.",
+    scenes: "in part, scene 4 and the closing scene" },
 ];
 const LAW = "https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng";
 
@@ -208,13 +223,17 @@ const SCENES = [
   {
     draw: () => [
       ...head("Data protection by design", "One idea",
-        "A column is marked as personal when it is designed, and software acts on the mark."),
-      el("p", { className: "mb-2" }, "Five gaps are open for the marks to help with. The scenes take the idea first, then the gaps one at a time. The last scene says where each gap stands and what a mark cannot do."),
-      el("ol", { className: "list-group list-unstyled gap-2 mb-2" }, ...GAPS.map((g, i) => el("li", { className: "list-group-item border rounded" },
-        el("div", { className: "row g-2 align-items-center" },
-          el("span", { className: "col-1 fs-4 fw-bold text-center", textContent: i + 1 }),
-          el("b", { className: "col", textContent: g.name }))))),
-      el("p", { className: "small mb-0" }, "The law text: ", el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: LAW })),
+        "A column is marked as personal when it is designed, and software acts on the mark.", article25()),
+      el("div", { className: "row row-cols-3 g-2" },
+        ...GAPS.map((g, i) => el("div", { className: "col" }, el("section", { className: "card h-100 small" },
+          el("div", { className: "card-header d-flex align-items-baseline gap-2 py-1 px-2" },
+            el("span", { className: "fw-bold text-nowrap", textContent: "Gap " + (i + 1) }), el("h2", { className: "h6 fw-bold mb-0", textContent: g.name })),
+          el("div", { className: "card-body py-1 px-2" },
+            el("p", { className: "mb-1" }, el("b", { className: "text-uppercase text-body-secondary", textContent: "The law " }), g.law, " ",
+              el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: g.article })),
+            el("p", { className: "mb-1" }, el("b", { className: "text-uppercase text-body-secondary", textContent: "A way to meet it " }), g.way),
+            el("p", { className: "mb-0" }, el("b", { className: "text-uppercase text-body-secondary", textContent: "In this demo " }), g.scenes + "."))))),
+        el("div", { className: "col d-flex align-items-center" }, el("p", { className: "small mb-0", textContent: "The scenes take the idea first, then each numbered point one at a time. The last scene says where each stands and what a mark cannot do." }))),
     ],
   },
   {
