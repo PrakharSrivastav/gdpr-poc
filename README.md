@@ -1,59 +1,124 @@
-# Marking personal data with PostgreSQL domains
+# Marking personal data with PostgreSQL domain types
 
-A proof of concept with an invented field-service app and made-up data.
-The idea is data protection by design: the team marks a column as personal data when it creates the column, with a PostgreSQL domain type such as `personal_text`, and notes whose data it is.
-A text or JSON column without personal data carries the note `personal=no`.
-Because the marks live in the database, software can read them, and a check reports any column that has no decision.
+A proof of concept for data protection by design, with an invented field-service app and made-up data.
+The team marks a column as personal when it creates the column, with a PostgreSQL domain type such as `personal_text`. A text or JSON column with no personal data says so with the note `personal=no`.
+The marks live in the database, so software can read them: a check reports any column with no decision, and jobs act on the marked fields without naming a table or column.
 
 ## What you need
 
-Docker with the `compose` plugin, `make` and a POSIX shell. Nothing else is installed: Go and Kotlin build inside containers.
+Docker with the `compose` plugin, `make` and a POSIX shell. Nothing else: Go and Kotlin build in containers. No account, secret or network service is needed beyond pulling the images. The only passwords are the local dummies in `docker-compose.yml` and `db/provision.sql`, for a throw-away database.
 
 ## Run it
 
 ```
-make demo            # fresh start: deletes the demo data, builds, creates the database, applies the migrations
-make check           # passes: every text, bytea and json column has a decision
-make demo-unmarked   # adds a column with no decision, shows the check fail, undoes it
-make go-demo         # Go demo: inventory, round trip, masked logging, the check; exits 0 when all behaves as expected
-make gap1            # gap 1 job in three steps: add the rule "no value with an @", replace each e-mail in a who-did-it column by the user's id, validate the rule; prints a report
-make gap2            # gap 2 example, one level on one kind: the identity number of a technician becomes encrypted; prints the type change, the counts, one value before and after, a reveal with its audit line and a refused purpose
-make retention        # deletion in time: reads the rules of `retention_rule` and reports which rows are past their period, which would be deleted or stripped and which are held back; it is a dry run and changes nothing. `make retention APPLY=1` deletes and strips; `ASOF=2030-01-31` is a demo aid that looks ahead so more rows fall due
-make audit-export     # the daily export of the trail of changes to the archive volume, run as the migration role; a line stays in the database for KEEP_DAYS days from its own time (default 90, an invented number) and is deleted then only if it is exported; KEEP_DAYS=0 deletes the exported lines at once
-make audit-leave TENANT=1  # a customer leaves: delete that customer's folder from the archive
-make log-check       # the build check for log calls: builds the image (the build runs the check), then runs it on the Go code (must pass), on a bad example (must give its six findings) and on an ok example (must pass); succeeds only when all three come out so
-make kotlin-demo     # the same idea in Kotlin; the first run downloads Gradle and takes a few minutes; after make gap1 it also shows the database refusing an e-mail as createdBy
-make check-timing    # time of the check query
+git clone <this repository> && cd gdpr-poc
+make demo
 ```
 
-The web page with fourteen scenes is at http://127.0.0.1:55480 (this computer only). Scenes 7 and 8 run the same conversion as `make gap1`. Scene 10 runs the same job as `make gap2`, and it can also reveal one value and try to save a readable one. Scene 11 changes a contact person and shows the line the trail writes. Scene 12 runs the same export as `make audit-export KEEP_DAYS=0` and the same folder deletion as `make audit-leave`. Scene 13 searches for a person, logs a marked value in every common form and runs the build check on the bad example; `make go-demo` shows the search event in its step 6. Scene 14 runs the same job as `make retention APPLY=1`, with an as-of date to choose; `make go-demo` shows a strip in its step 7.
-The conversion asks a small stand-in for a user store (the `userstore` service) for the id of each e-mail. It is reachable only from inside the compose network.
-Each step of `make gap1` is its own transaction. If the user store is stopped, or an e-mail belongs to two users, the job stops after the first step: the rule is in place (it only refuses new e-mails) and no stored value has changed. Start the store or fix the cause and run `make gap1` again: it finishes what is left. A run after the last step says it is already done.
+Then open http://127.0.0.1:55480. The page answers on this computer only. Use the **Next** button or the arrow keys.
 
-Gap 2 shows how one decision is recorded and acted on. It decides nothing for other data: the level (readable, masked, encrypted) is the team's choice per kind of data.
-The application encrypts with AES-256-GCM and the database never sees the key. The key is a file in the Docker volume `gdpr_poc_keys`, mounted only in the `web` and `go-demo` services: it is a stand-in for a managed key service. Docker puts the compose project name in front of the volume name, so in a folder named `gdpr-poc` the volume is `gdpr-poc_gdpr_poc_keys`; `docker volume ls` shows the name on your computer. Only `make gap2` makes the key, and never when encrypted values already exist. A reveal with no key file stops with a message: a lost key is never replaced. `make down` deletes the volume with the data, and `make demo` makes a new key.
-Each encrypted value is bound to its table, column and row key: a stored value copied to another row or column does not decrypt there. A row whose key changes, or a renamed table or column, needs its values encrypted again.
-Each step of `make gap2` is its own transaction, so a run that stops can be run again. A run after the last step says it is already done and writes no audit line.
-The demo user of every reveal is `u-1001`, an id of the user store; the demo has no sign-in.
+## What you will see
 
-The trail of changes: a trigger writes one line for every change of a contact person, technician or work order into `audit_log`. The trigger asks the catalogue which fields are marked and lists those by name only; a table it is attached to needs a `tenant_id` column and a single-column bigint primary key. The application says who acts with `set_config('app.actor', '<user id>', true)` in the transaction; unset gives `unknown`.
-The export writes each customer's new lines for each month (UTC) to a new CSV file under `<customer>/<yyyy-mm>/` in the Docker volume `gdpr_poc_archive` (mounted in `web` and `go-demo`, at `/archive`), reads the file back, compares the line count and the checksum, and only then records it in `audit_export`. The database refuses to delete a line of `audit_log` that no recorded export covers, and refuses every update and truncate. Only the role that owns `audit_export` can record an export, so the application role cannot make a line deletable; that role could still record a false one, and a real system gives the export its own role and keeps the archive where the application cannot write. A run with nothing new writes no file. A second export started while one runs says so and does nothing. If a run stops after it wrote a file and before it recorded it, the next run records that file when its checksum is the same as what it would write, and stops when it differs. If a file fails the read-back, no line is deleted, and the file stays for a person to look at: the next run stops at it.
+The page has 15 scenes. The last column says which buttons change data; `make demo` puts the data back.
 
-A search of a marked field writes one line of `audit_log` (action `search`) in the transaction of the read: the user id, the customer, the table and column, the purpose (from a fixed list), the ids of the records found, their count and whether the search stopped at its cap of 100 rows (`truncated`). The search text and the values are not in it. A search of a field that is not marked writes nothing, and when the line cannot be written no row is returned. The line is in the same trail, so `make audit-export` exports and deletes it with the rest.
-The build check (`go/cmd/logcheck`, standard library only) refuses a logging or printing call whose arguments call `Reveal()` or `Open(...)`. It runs in the image build, so `docker compose build` fails on a hit. It matches the method name, not the type, so it misses some calls and can flag an unrelated `Reveal()`; the package comment of `go/internal/logcheck` lists both. The search text travels in the body of the request, never in a URL.
+| Scenes | Show | Buttons |
+|---|---|---|
+| 1 to 3 | The idea: a table with no marks, the same table with marks | none |
+| 4 to 6 | One list of marked fields, the check on a new column, marking a table that holds rows | the check and the marking run on made-up changes and are rolled back or removed again |
+| 7 and 8 | Gap 1, who did it: e-mails in who-did-it columns become user ids | **Convert the e-mails to ids** changes data |
+| 9 and 10 | Gap 2, contact data of other people: one level on one kind (an encrypted identity number) | **Record the decision and encrypt** changes data; **Reveal one value** writes an audit line |
+| 11 and 12 | The trail of changes and its archive | **Change a contact person**, **Run the daily export** and **A customer leaves** change data |
+| 13 | Gap 3, logs: recorded reads, masked values, a build check on log calls | **Search** writes an event |
+| 14 | Gap 4, deletion in time: a period on the record | **Run the deletion job** deletes and strips rows |
+| 15 | Where each gap stands, and what a mark cannot do | none |
 
-Deletion in time: the period belongs to the record, not to a field. A row of `retention_rule` names a table, the column that holds the event that starts the clock (a timestamp; empty means the clock has not started), the period, and one ending: `delete` the row, or `strip` it, which empties every personal field in one statement and keeps the rest. All periods in the demo are invented. The job runs as the migration role with the actor `job:retention`, one transaction per table. The fields to strip come from the marks (every marked field except the who-did-it fields, which are ids of users who acted); a NOT NULL text field gets `[removed]`, a NOT NULL JSON field `{}`. A row that another table still points at is held back and reported, never cascaded. A row that is already stripped is not changed again, so a second run changes nothing. A table with marked fields and no rule is reported as "no decision yet" and left alone; the trail has no rule because its export keeps it. A strip keeps the record's pointers to other records, so a contact person still pointed at by a stripped work order stays held back until the team decides what releases it. Only the owner of `retention_rule` may change a rule, and a rule on a table with no marked field for the person the record is about, or on a table whose period another job keeps (such as the trail), is refused: a rule is a decision of the team, changed by a migration, not by the running application. A strip of a table with a marked field it cannot empty (generated, part of a key, NOT NULL with a rule on its type) is refused before any change. Each table is one statement in one transaction, fine here and not for a large table, which needs batches. A step that stops (a lock that is not released in 2 seconds, for example) rolls back its table, and the tables before it stay finished: the report so far and the error are printed, no row is half stripped, and the next run finishes what is left. `make retention` alone is a dry run: it does the work and rolls it back, so it takes the same locks and the same time as a real run. The report and the web answer say only whether a marked field holds a value, never the value.
+## Commands
 
-## Other commands
+| Command | What it does | Data |
+|---|---|---|
+| `make demo` | fresh start: stops, deletes the data and the key, builds, creates the database, applies the migrations | deletes, then creates |
+| `make up` | rebuilds and starts the containers; needed after an edit of the page or the Go code | keeps |
+| `make provision` | creates the database, roles and schema (`make demo` runs it) | creates |
+| `make migrate` | applies the migrations not applied yet | changes |
+| `make check` | fails when a text, bytea or JSON column has no decision | none |
+| `make demo-unmarked` | adds a column with no decision, shows the check fail, undoes it | none |
+| `make check-timing` | times the check query | none |
+| `make go-demo` | Go demo of the marks, seven steps; exits 0 when all behaves | none (rolled back) |
+| `make kotlin-demo` | the same idea in Kotlin; the first run downloads Gradle and takes minutes | none (rolled back) |
+| `make gap1` | gap 1 job: adds the rule, converts the e-mails in who-did-it columns to user ids, validates the rule | changes |
+| `make gap2` | gap 2 example: encrypts the identity number of a technician, reveals one value, refuses a purpose not on the list | changes, makes the key |
+| `make audit-export [KEEP_DAYS=n]` | exports the trail to CSV files in the archive; deletes the exported lines older than `n` days (`0` deletes them now) | writes files, deletes lines |
+| `make audit-leave TENANT=n` | deletes the archive folder of customer `n` | deletes files |
+| `make log-check` | the build check for log calls: passes on the Go code, finds six calls in the bad example | none |
+| `make retention [APPLY=1] [ASOF=YYYY-MM-DD]` | deletion in time; a dry run unless `APPLY=1`; `ASOF` looks ahead so more rows fall due | `APPLY=1` deletes and strips |
+| `make down` | stops the containers and deletes the data, the key and the archive | deletes |
 
-| Command | What it does |
+`make gap1` and `make gap2` work in either order and can be run again: a run after the last step says it is already done.
+
+## Try it yourself: take a mark away
+
+Paste after `make demo`. The phone number of a contact person becomes plain text with the note `personal=no`, which says "this is not personal data":
+
+```
+scripts/psql.sh poc_migrator gdpr_poc -c "ALTER TABLE contact_person ALTER COLUMN phone TYPE text; COMMENT ON COLUMN contact_person.phone IS 'personal=no';"
+scripts/psql.sh poc_app gdpr_poc -c "SELECT column_name FROM personal_data_inventory WHERE table_name = 'contact_person' ORDER BY 1"
+make check
+make go-demo
+```
+
+Expected:
+
+1. The first command prints `ALTER TABLE` and `COMMENT`.
+2. The list has seven columns and no `phone`: the list is read from the marks.
+3. `make check` still passes: the note is a decision.
+4. `make go-demo` stops in step 5 with `FAILED: trail: the trail line does not list the changed phone field as personal: is the mark on contact_person.phone gone?` The trail now copies the phone value, because nothing marks it. Gap 1 and the search, encryption and deletion jobs leave an unmarked field alone in the same way.
+
+Run `make demo` to put the mark back.
+
+## Reset and stop
+
+`make demo` resets. `make down` stops everything. Both delete the demo's data, the encryption key and the archive: do not run either while someone else uses the demo.
+
+## What it does not show
+
+- A mark does not see values inside JSON or free text, does not prove that it is right (a person decides; the check only demands a decision), and does not reach logs, exports or backups by itself: software has to read it.
+- Rows that already exist need a conversion job. A mark is a type in one database: another store needs its own way.
+- Gap 2 shows one level on one kind; which level fits which data is the team's decision. Gaps 3 and 4 are thin slices, and "one rule for all products" for logs and for what was decided is only named.
+- The data, the user store and the key service are invented stand-ins. Every period of deletion in time is invented: the real ones are not decided.
+- The page has no sign-in, can reveal stored values, and is published on 127.0.0.1 only. Do not expose it.
+- The Kotlin demo covers marks and the gap 1 rule only.
+
+## For an AI assistant asked to run this
+
+Run these from the repository folder, in this order. Each command exits 0 on success.
+
+| Step | Command | Success looks like |
+|---|---|---|
+| 1 | `make demo` (deletes the demo data) | last line `Open http://127.0.0.1:55480   (make down stops everything)` |
+| 2 | `curl -s http://127.0.0.1:55480/api/state` | JSON with `"ready":true` |
+| 3 | `make check` | `CHECK OK: every text, bytea and json column has a personal type with a subject, or the note personal=no.` |
+| 4 | `make go-demo` | last line starts `the other fields are the same as before` |
+| 5 | `make gap1` (changes data) | last line `contact_person.created_by refused it: value for domain personal_actor violates check constraint "personal_actor_no_at"` |
+| 6 | `make gap2` (changes data, makes a key) | last line `audit lines before: N, after: N` with the same N |
+| 7 | `make retention APPLY=1` (changes data) | `Changed N rows. A second run changes nothing.` |
+| 8 | `make down` (deletes everything) | exit 0, no container of the project left in `docker ps` |
+
+Steps 5 to 7 are optional and work in any order. To show the page, tell the user the address and do not press its buttons for them: they change the demo's data. Deleting commands: `make demo`, `make down`, `make audit-export KEEP_DAYS=0`, `make audit-leave`, `make retention APPLY=1`. Nothing needs a secret or a network service beyond pulling the images; the first `make kotlin-demo` downloads Gradle.
+
+## Layout
+
+| Path | Holds |
 |---|---|
-| `make up` | build and start the containers again, keeps the data; needed after an edit of the page or the Go code |
-| `make provision` | create the database, roles and schema (once) |
-| `make migrate` | apply the migrations that are not applied yet; a migration that fails is not applied at all |
-
-## Stop
-
-```
-make down    # stop and remove the containers, the data and the key
-```
+| `db/provision.sql` | database, roles and grants |
+| `db/migrations/` | schema, applied by `make migrate` |
+| `db/gap-fixes/` | schema changes applied by the gap jobs |
+| `db/check/` | the column check and its list of exceptions |
+| `db/demo/` | the change used to try the check |
+| `go/cmd/web/` | the page (15 scenes) and its server |
+| `go/cmd/demo/` | the command-line demo and the jobs |
+| `go/cmd/userstore/` | stand-in for the user store |
+| `go/cmd/logcheck/`, `go/internal/logcheck/` | the build check for log calls |
+| `go/internal/actions/` | the jobs and checks |
+| `go/internal/personal/` | Go types for marked values, the key file, the stored form of an encrypted value |
+| `kotlin/` | Kotlin demo |
+| `scripts/` | shell scripts behind the `make` targets |

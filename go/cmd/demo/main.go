@@ -54,7 +54,7 @@ func gap1() error {
 		return err
 	}
 	printReport(rep)
-	heading("Try to save an e-mail in a who-did-it column (rolled back)")
+	heading("Gap 1: try to save an e-mail in a who-did-it column (rolled back)")
 	try, err := actions.TryEmail(ctx, v[0])
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func gap1() error {
 }
 
 func printReport(rep actions.ConvertReport) {
-	heading("Conversion of the who-did-it columns")
+	heading("Gap 1: convert the who-did-it columns")
 	if rep.AlreadyDone {
 		fmt.Printf("Already done: %s is recorded in schema_migration. Nothing was changed.\n", rep.Version)
 		return
@@ -147,7 +147,7 @@ func gap2() error {
 	} else {
 		fmt.Println("\nNo reveal this time: a reveal writes an audit line, and a run that is already done changes nothing.")
 	}
-	heading("A purpose that is not on the list")
+	heading("Gap 2: a purpose that is not on the list")
 	var lines int
 	count := func() error { return pool.QueryRow(ctx, "SELECT count(*) FROM audit_log").Scan(&lines) }
 	if err := count(); err != nil {
@@ -183,7 +183,7 @@ func auditExport(args []string) error {
 			return fmt.Errorf("the keep period must be a number of days: %w", err)
 		}
 	}
-	heading("The daily export of the trail")
+	heading("Gap 4: the daily export of the trail")
 	const keep = "A line stays in the database for %d days from its own time, and is deleted then only if it is exported."
 	if days == actions.DefaultKeepDays {
 		fmt.Printf(keep+" This default is invented: the real period is the team's and the customer's decision.\n", days)
@@ -266,7 +266,7 @@ func retention(args []string) error {
 	if err != nil {
 		return err
 	}
-	heading("Deletion in time")
+	heading("Gap 4: deletion in time")
 	fmt.Println("Every period below is invented for the demo: the law and the customer agreement set the real ones.")
 	if *asOf != "" {
 		fmt.Printf("As of %s: a demo aid so that more rows fall due. A real run counts from today.\n", *asOf)
@@ -347,7 +347,7 @@ func run() error {
 	}
 	defer pool.Close()
 
-	heading("1. Inventory of personal-data columns (from the catalogue)")
+	heading("1. One list of marked fields (read from the catalogue)")
 	inv, err := actions.Inventory(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("inventory: %w", err)
@@ -356,12 +356,12 @@ func run() error {
 	for _, r := range inv {
 		fmt.Printf("%-16s %-16s %-16s %s\n", r.Table, r.Column, r.Kind, r.Subject)
 	}
-	fmt.Printf("%d personal-data columns\n", len(inv))
+	fmt.Printf("%d marked fields\n", len(inv))
 	if len(inv) == 0 {
-		return fmt.Errorf("the inventory is empty: run make migrate")
+		return fmt.Errorf("the list of marked fields is empty: run make migrate")
 	}
 
-	heading("2. Round trip through the personal types")
+	heading("2. A marked value goes in and comes out the same")
 	rt, err := actions.RoundTrip(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("round trip: %w", err)
@@ -371,14 +371,14 @@ func run() error {
 		return fmt.Errorf("the round trip changed a value")
 	}
 
-	heading("3. Masked logging")
+	heading("3. Log a marked value")
 	logs, err := actions.MaskedLogging(ctx, pool)
 	fmt.Print(logs)
 	if err != nil {
 		return fmt.Errorf("masked logging: %w", err)
 	}
 
-	heading("4. The check")
+	heading("4. The check on a new column")
 	ck, err := actions.RunCheck(ctx, pool, dbDir)
 	if err != nil {
 		return fmt.Errorf("check: %w", err)
@@ -396,16 +396,16 @@ func run() error {
 		return fmt.Errorf("the check did not name contact_person.nickname")
 	}
 
-	heading("5. The trail of one change")
+	heading("5. A trail of changes: one change")
 	ch, err := actions.TrailCheck(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("trail: %w", err)
 	}
 	l := ch.Line
-	fmt.Printf("a change of a phone number and of the active flag (rolled back) wrote one line:\n  actor %s, tenant %d, %s of %s row %d\n  detail %s\n", l.Actor, l.TenantID, l.Action, l.Table, l.RowID, l.Detail)
+	fmt.Printf("a change of a phone number and of the active flag (rolled back) wrote one line:\n  actor %s, customer %d, %s of %s row %d\n  detail %s\n", l.Actor, l.TenantID, l.Action, l.Table, l.RowID, l.Detail)
 	fmt.Println("the changed phone field is listed as personal, by name only; the line holds neither the old nor the new phone number")
 
-	heading("6. A search event")
+	heading("6. Search for a person: the event")
 	sp, err := actions.SearchCheck(ctx, pool)
 	if err != nil {
 		return fmt.Errorf("search: %w", err)
@@ -417,7 +417,7 @@ func run() error {
 	fmt.Printf("a search of %s.%s (not marked) found %d rows and wrote no line\n", sp.Unmarked.Table, sp.Unmarked.Column, len(sp.Unmarked.Rows))
 	fmt.Printf("the same search for the other customer found %d other rows: a search never crosses the customer\n", sp.OtherTenantRows)
 
-	heading("7. A row past its period is stripped")
+	heading("7. Deletion in time: one row past its period is stripped")
 	sr, err := actions.StripCheck(ctx, migURL)
 	if err != nil {
 		return fmt.Errorf("strip: %w", err)

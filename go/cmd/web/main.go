@@ -1,4 +1,4 @@
-// Command web serves the slide page and the JSON endpoints behind it.
+// Command web serves the page of scenes and the JSON endpoints behind it.
 // It has no sign-in, runs schema changes and shows stored personal values in clear, so it is
 // published on loopback only.
 package main
@@ -229,9 +229,9 @@ func revealed(s interface {
 
 // actors answers the work list from the catalogue, the count of values with an @ per actor column, and the
 // stored values of the work orders: the actor columns created_by and closed_by AND the typed performed_by.
-// The values are read with Reveal() so the slide can show what is stored: that is acceptable here because the
+// The values are read with Reveal() so the scene can show what is stored: that is acceptable here because the
 // data is invented and the page is on loopback only. The work order columns are named here because the
-// slide contrasts a typed name with an actor; the conversion itself names none.
+// scene contrasts a typed name with an actor; the conversion itself names none.
 func (a *app) actors(ctx context.Context) (any, error) {
 	counts, err := actions.ActorCounts(ctx, a.pool)
 	if err != nil {
@@ -265,7 +265,7 @@ func (a *app) tryEmail(ctx context.Context) (any, error) {
 	return actions.TryEmail(ctx, a.migURL)
 }
 
-// gap2 answers what the scenes of gap 2 read: the first row of every table with data about someone other than the
+// gap2 answers what the gap 2 scenes read: the first row of every table with data about someone other than the
 // user, the columns of the encrypted type with their counts, the masked list and the purposes.
 func (a *app) gap2(ctx context.Context) (any, error) {
 	stored, err := actions.StoredRows(ctx, a.pool)
