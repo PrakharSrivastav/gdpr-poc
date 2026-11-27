@@ -33,25 +33,26 @@
 const GAPS = [
   { name: "Who did it", fix: "gap1_actor_no_email.sql",
     law: 'Personal data is "limited to what is necessary".', article: "Article 5(1)(c), data minimisation",
-    way: "A record names the user by id only; a screen that needs the e-mail asks the user store.",
-    scenes: "scenes 9 and 10" },
-  { name: "Contact data of other people", fix: "gap2_encrypted_validated.sql", label: "one level shown",
+    way: "A record names the user by id only. A screen that needs the e‑mail asks the user store (a separate system that holds the users' e‑mail addresses)." },
+  { name: "Contact data of other people", fix: "gap2_encrypted_validated.sql",
     law: '"a level of security appropriate to the risk".', article: "Article 32(1)",
-    way: "A level per kind of data, decided and written down: limited access, masked with a reveal, or encrypted.",
-    scenes: "scenes 11 and 12" },
-  { name: "Logs", label: "shown in this session", seen: () => Boolean(memory.searched && memory.logged && memory.logChecked),
+    way: "A level of protection for each kind of data, decided and written down: limited access, masked on screen (shown as ***), or encrypted (scrambled with a key)." },
+  { name: "Logs", seen: () => Boolean(memory.searched && memory.logged && memory.logChecked),
     law: 'By default, only the data "necessary for each specific purpose", including its "accessibility".', article: "Article 25(2)",
-    way: "One logging rule, the user named by id, and a check that fails the build.",
-    scenes: "scene 15" },
-  { name: "Deletion in time", label: "a thin slice shown", seen: () => Boolean(memory.retained && !memory.retained.refused && !memory.retained.error),
+    way: "Each read is recorded, a marked value prints as *** in a log line, and a check in the build (the step that makes the program) fails on a log call that would print one." },
+  { name: "Deletion in time", seen: () => Boolean(memory.retained && !memory.retained.refused && !memory.retained.error),
     law: 'Kept "for no longer than is necessary for the purposes".', article: "Article 5(1)(e), storage limitation",
-    way: "A period per record, and a job that removes the person when it ends.",
-    scenes: "scenes 13, 14 and 16" },
-  { name: "Showing what was decided",
+    way: "A period for each record, and a job that removes the person's data when the period ends." },
+  { name: "Showing what was decided", seen: () => Boolean(memory.inventory && memory.checked),
     law: 'We must "be able to demonstrate compliance".', article: "Article 5(2), accountability",
-    way: "One written rule, checked in the build, and one list of every personal field.",
-    scenes: "in part, scene 6 and the closing scene" },
+    way: "One list of every personal field, and a check that fails when a new column has no decision." },
 ];
+// The scenes of a gap are read from the scenes themselves, so the number on the first scene cannot drift.
+const sceneNumbers = i => {
+  const n = SCENES.map((s, k) => [].concat(s.gap === undefined ? [] : s.gap).includes(i) ? k + 1 : 0).filter(Boolean);
+  return (n.length === 1 ? "scene " : "scenes ") + n.join(", ");
+};
+
 const LAW = "https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng";
 
 // The rule of db/check/unmarked.sql in short. It is a hand-written copy: change both together.
@@ -111,14 +112,11 @@ after   @Column(name = "full_name",
                 columnDefinition = "personal_text")
         var fullName: String`;
 const KOTLIN_REFUSAL = "Start-up refuses the first: Schema validation: wrong column type encountered in column [full_name] in table [contact_person]; found [personal_text (Types#DISTINCT)], but expecting [varchar(255) (Types#VARCHAR)]";
-const CAVEATS = [
-  "A length limit of the old type, such as 100 characters, is not carried by the marking type: keep it with a rule on the column (the scene \"Tables that already exist\" shows how).",
-  "A rule on a type (no e-mail in who-did-it fields, the encrypted type) changes what can be saved and needs its conversion first.",
-];
 const GO_SNIPPET = "FullName personal.Text";
 const KOTLIN_SNIPPET = `@Column(columnDefinition = "personal_text")
 @Convert(converter = PersonalTextConverter::class)
 var fullName: PersonalText`;
+
 
 let state = null;      // /api/state, null while the database is not ready
 let current = 0;
@@ -156,17 +154,22 @@ const note = text => el("p", { className: "small text-body-secondary mb-0", text
 function head(kicker, title, lead, extra) {
   return [el("p", { className: "small text-uppercase text-body-secondary mb-1" }, ...[].concat(kicker)),
     el("h1", { className: "fs-2 fw-bold mb-1", textContent: title }),
-    el("p", { className: "lead " + (extra ? "mb-1" : "mb-3"), textContent: lead }), extra || null];
+    el("p", { className: "lead mb-2", textContent: lead }), ...[].concat(extra || [])];
 }
 
 const articleLink = text => el("p", { className: "small text-body-secondary mb-3" },
   el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: text }));
 
-const article25 = () => articleLink("GDPR Article 25(1), data protection by design");
+// The three lines every scene is built from: what to press, what the result means in plain words, and what follows.
+const press = (...children) => el("p", { className: "mb-1" }, el("b", { textContent: "Press " }), ...children);
 
-const article32 = () => articleLink("GDPR Article 32(1), security of processing");
+const verdict = (ok, text, kind) => el("div", { className: "alert py-2 mb-0 alert-" + (kind || (ok ? "success" : "warning")), role: "status", textContent: text });
 
-const article51c = () => articleLink("GDPR Article 5(1)(c), data minimisation");
+const means = (text, article) => el("div", { className: "alert alert-primary py-2 mt-2 mb-0", role: "note" },
+  el("b", { textContent: "What it means: " }), text,
+  article ? [" ", el("a", { className: "small text-nowrap", href: LAW, target: "_blank", rel: "noreferrer", textContent: article })] : null);
+
+const para = text => el("p", { className: "mb-0", textContent: text });
 
 const stepBadge = n => el("span", { className: "badge text-bg-primary me-2", textContent: n });
 
@@ -176,7 +179,7 @@ const fold = (...children) => el("details", {},
   el("div", { className: "d-flex flex-column gap-2 mt-2" }, ...children));
 
 // cards lays equal cards in rows of perRow.
-const cards = (perRow, ...items) => el("div", { className: "row g-4 row-cols-" + perRow }, ...items.map(c => el("div", { className: "col" }, c)));
+const cards = (perRow, ...items) => el("div", { className: "row g-3 row-cols-" + perRow }, ...items.map(c => el("div", { className: "col" }, c)));
 
 const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
@@ -192,7 +195,7 @@ const fieldLines = detail => Object.entries((detail && detail.fields) || {}).map
 function fieldNames(detail) {
   if (!detail) return "–";
   const names = Object.keys(JSON.parse(detail).fields || {});
-  if (!names.length) return detail.length > 40 ? detail.slice(0, 40) + "…" : detail;
+  if (!names.length) { const d = JSON.parse(detail); return d.count === undefined ? "–" : "a read of " + plural(d.count, "record", "records"); }
   let shown = names.length;
   while (shown > 1 && names.slice(0, shown).join(", ").length + (shown < names.length ? 9 : 0) > 40) shown--;
   return names.slice(0, shown).join(", ") + (shown < names.length ? " +" + (names.length - shown) + " more" : "");
@@ -263,214 +266,331 @@ function actButton(label, fn, off) {
 
 // Each scene: gap (strip highlight), load (reads real data on entry) and draw.
 const SCENES = [
+  // 1
   {
     draw: () => [
       ...head("Data protection by design", "One idea",
-        "A column is marked as personal when it is designed, and software acts on the mark.", article25()),
+        "Every column that holds personal data carries a mark from the day it is designed, and programs read the mark to act.",
+        note("A gap is a duty that a mark alone does not finish: the mark helps, and a job, a rule or a check does the rest. The five cards are five such duties.")),
       cards(3,
         ...GAPS.map((g, i) => card([el("span", { className: "badge text-bg-primary me-2", textContent: "Gap " + (i + 1) }), g.name], "h-100",
           el("p", { className: "mb-0" }, g.way),
-          el("p", { className: "small text-body-secondary mb-0", textContent: "In this demo: " + g.scenes + "." }),
+          el("p", { className: "small text-body-secondary mb-0", textContent: "In this demo: " + sceneNumbers(i) + "." }),
           fold(el("p", { className: "small mb-0" }, g.law, " ", el("a", { className: "text-nowrap", href: LAW, target: "_blank", rel: "noreferrer", textContent: g.article }))))),
-        el("p", { className: "small text-body-secondary align-self-center mb-0", textContent: "The scenes take the idea first, then each numbered point one at a time. The last scene says where each stands and what a mark cannot do." })),
+        card("How to read the demo", "h-100",
+          para("An invented field-service app with made-up data: customers, contact persons, technicians, work orders."),
+          fold(para("Each scene says what to press, shows the result in plain words, lists what ran, and ends with what it means."),
+            para("The first scenes set up the mark, step by step. The rest take the five gaps one at a time. The strip at the top fills in as a gap is shown in this demo.")))),
+      means("one decision per column, made when the column is created, saves searching for personal data later."),
     ],
   },
+  // 2
   {
     draw: () => [
       ...head("The starting point", "A table with no marks",
         "Which of these columns hold data about a person?"),
-      el("div", { className: "row g-3" },
-        el("div", { className: "col-6" }, snippet(PLAIN_TABLE)),
-        el("div", { className: "col-6" },
-          el("p", { className: "fs-5 fw-bold mb-2", textContent: "The database cannot say." }),
-          el("p", { textContent: "Every column except id is text. The database stores all of them the same way, so nothing in it tells which columns are about a person." }),
-          el("p", { className: "mb-0", textContent: "Nothing runs in this scene." }))),
+      cards(2,
+        card("A contact table, written the usual way", "h-100", snippet(PLAIN_TABLE),
+          note("A cut-down copy of the demo's contact table: the real one has a few more columns."),
+          fold(para("id: a number that names each row (the primary key)."), para("text: letters and digits. NOT NULL: a value is required."))),
+        card("What the database can tell", "h-100",
+          el("p", { className: "fs-5 fw-bold mb-0", textContent: "Nothing about who the data is about." }),
+          para("Every column except id is text. The database stores all four the same way."),
+          para("Only a person can tell that full_name, phone, notes and created_by are about people."))),
+      means("to the database the four text columns look alike, so no program can find the personal ones. Step 1 gives the database a way to say it."),
     ],
   },
+  // 3
   {
     draw: () => [
       ...head([stepBadge("Step 1"), "The mark"], "Step 1: create the marking types",
-        "A marking type is a name for text or JSON that software can read as personal data."),
+        "A marking type is a named kind of text that tells every program the value is personal."),
       cards(3, ...MARKING_TYPES.map(t => card(t.name, "h-100",
         snippet("CREATE DOMAIN " + t.name + " AS " + t.under + ";"),
-        el("p", { className: "fs-5 mb-0", textContent: t.says })))),
-      el("div", { className: "alert alert-secondary mt-3 mb-0", role: "note", textContent: "A marking type is still text (or JSON) underneath: storage does not change." }),
+        para(t.says)))),
+      el("div", { className: "alert alert-secondary py-2 mt-3 mb-0 small", role: "note" },
+        "The database calls a marking type a domain type: a named copy of an ordinary type, which can get its own rules later. It is still text (or JSON, structured data) underneath, so storage does not change. You create these once per database. A fourth type, personal_national_id, comes later, from the encryption step."),
+      means("the marks exist now, once for the whole database. Step 2 uses them in a table."),
     ],
   },
+  // 4
   {
     draw: () => [
-      ...head([stepBadge("Step 2"), "The mark"], "Step 2: use them when a table is designed",
-        "A marked table says in its column types which data is personal, and a note says whose data it is.", article25()),
+      ...head([stepBadge("Step 2"), "The mark"], "Step 2: use the types when a table is designed",
+        "A marked table says in its column types which data is personal, and a note on the column says whose data it is."),
       cards(2,
-        card("The marked table", "h-100", snippet(MARKED_TABLE)),
-        card("How a field is noted", "h-100",
-          el("p", { className: "fs-5 mb-0", textContent: "subject= says whose data it is." }),
-          el("p", { className: "fs-5 mb-0", textContent: "A field that is not personal says so:" }),
+        card("The marked table", "h-100", snippet(MARKED_TABLE),
+          note("The same cut-down table as before, now with marks. The developer who creates the column writes both, in the same migration (a numbered file of database changes).")),
+        card("How a column is noted", "h-100",
+          para("A note on a column is a comment stored in the database. subject= says whose data it is: contact (a contact person), user or technician."),
+          para("A text column that is not personal says so too:"),
           snippet("COMMENT ON COLUMN work_order.status\n  IS 'personal=no'"))),
+      means("every column gets a decision, and a program can read it. The check in a later scene fails when a column has none."),
     ],
   },
+  // 5
   {
     draw: () => {
       const plain = memory.plain;
       return [
-        ...head([stepBadge("Step 3"), "The mark"], "Step 3: carry the mark into the code",
-          "Go and Kotlin read the mark in different ways. Proof: make go-demo, make kotlin-demo."),
+        ...head([stepBadge("Step 3"), "The mark"], "Step 3: what Go code needs",
+          "Go code that writes its own SQL keeps working when a column is marked, because the marked column still takes plain strings."),
         cards(2,
-          card("Go", "h-100",
-            el("p", { className: "mb-0" }, "Code that writes its own SQL: the database can change first, because plain strings keep working."),
+          card("1. Plain Go code on a marked field", "h-100",
+            press("the button and look for “nothing broke”."),
             el("div", {}, actButton("Try plain Go code on a marked field", async () => { memory.plain = (await call("POST", "/api/plain-go")).modes; })),
-            !plain ? quietText("Not run yet. It runs in a transaction that is rolled back.") : [
-              note("No type of the code, only plain strings. Read back: " + plain[0].read + "."),
-              note("After an UPDATE: " + plain[0].afterUpdate + ". JSON as a string: " + plain[0].extra + ". Same as written, both query modes: " + (plain.every(m => m.same) ? "yes" : "NO") + "."),
+            !plain ? quietText("Not run yet.") : [
+              verdict(plain.every(m => m.same), plain.every(m => m.same)
+                ? "Nothing broke. Plain Go code wrote a marked field, read it back and updated it, and every value came back as written, in both ways of sending a query."
+                : "Something differs. Open Details."),
+              fold(note("Read back: " + plain[0].read + "."),
+                note("After an UPDATE: " + plain[0].afterUpdate + ". JSON as a string: " + plain[0].extra + "."),
+                note("Same as written in both query modes (prepared statements, and simple text): " + (plain.every(m => m.same) ? "yes" : "NO") + ".")),
             ],
-            el("p", { className: "mb-0", textContent: "Then, field by field, give the field this type. It prints ***:" }), snippet(GO_SNIPPET)),
-          card("Kotlin", "h-100",
-            el("p", { className: "mb-0" }, "Code that checks its classes against the database at start-up, such as Hibernate with validation: ",
-              el("b", { textContent: "one annotation per marked field, in the SAME RELEASE as the database change." })),
-            snippet(KOTLIN_FIRST),
-            fold(note(KOTLIN_REFUSAL),
-              el("p", { className: "mb-0", textContent: "The field may stay a String. Later, the wrapper type with its converter:" }), snippet(KOTLIN_SNIPPET)))),
-        el("div", { className: "alert alert-warning small mt-3 mb-0", role: "note" }, el("b", { textContent: "Two caveats" }),
-          el("ul", { className: "mb-0 ps-3" }, ...CAVEATS.map(c => el("li", { textContent: c })))),
+            note("The test runs in a transaction (steps that all happen or none do) that is rolled back (undone) at the end, so nothing is saved.")),
+          card("2. A Go type for the field", "h-100",
+            para("Later, field by field, give the field a type of the demo's personal package. Printing the field then shows ***, never the value."),
+            snippet(GO_SNIPPET),
+            note("Proof on a terminal in the repo folder: make go-demo. It exits 0 when all behaves."))),
+        ranCard((memory.ran || {})[current]),
+        means("the database team can mark columns first, and Go code that writes plain SQL does not break. Kotlin behaves differently: next."),
       ];
     },
   },
+  // 6
+  {
+    draw: () => [
+      ...head([stepBadge("Step 4"), "The mark"], "Step 4: what Kotlin code needs",
+        "Kotlin code that checks its classes against the database at start-up needs one annotation per marked column, in the same release as the database change."),
+      cards(2,
+        card("The change, per marked field", "h-100", snippet(KOTLIN_FIRST),
+          note("Hibernate is a library that ties Kotlin classes to database tables, and can check at start-up that they match. An annotation is a tag written above a field in the code. A release is one delivery of the software to its users."),
+          fold(para("The field may stay a String. Later, a wrapper type with a converter:"), snippet(KOTLIN_SNIPPET))),
+        card("If the annotation is missing", "h-100",
+          el("p", { className: "fs-5 fw-bold mb-0", textContent: "Start-up refuses." }),
+          para("The class says plain text; the database now says personal_text. The program does not start until both agree."),
+          fold(note(KOTLIN_REFUSAL)),
+          note("The page cannot run Kotlin. Proof on a terminal in the repo folder: make kotlin-demo. The first run downloads Gradle and takes minutes."))),
+      means("where Kotlin checks its classes, database and code change in one release; otherwise the database can change first."),
+    ],
+  },
+  // 7
+  {
+    draw: () => [
+      ...head([stepBadge("Step 5"), "The mark"], "Step 5: the caveats of marking",
+        "Three things to know before marking a column that already holds data."),
+      cards(3,
+        card("1. A length limit is lost", "h-100",
+          para("A column of varchar(100) (text of at most 100 characters) loses its limit when it becomes a marking type."),
+          para("Keep it with a rule on the column: a constraint, a rule the database checks on every save."),
+          note("The scene on tables that already exist shows how.")),
+        card("2. A rule on a type: three steps in order", "h-100",
+          el("ol", { className: "ps-3 mb-0" },
+            el("li", { textContent: "Add the rule NOT VALID: it applies to new values only and reads no stored row." }),
+            el("li", { textContent: "Convert the stored values so that they fit." }),
+            el("li", { textContent: "VALIDATE: the database tests every stored value." }))),
+        card("3. Validating a rule on a type makes writes wait", "h-100",
+          para("VALIDATE on a TYPE takes a lock (a hold that makes other queries wait) on every table that uses the type. Reads go on; inserts, updates and deletes wait."),
+          para("A rule on one COLUMN validates with writes going on."),
+          note("Plan a type rule for a quiet time. The gap 1 and gap 2 jobs do exactly this."))),
+      means("mark first, then add rules in order. The next scenes use the marks: first one list of them."),
+    ],
+  },
+  // 8
   {
     gap: 4,
     load: async () => { memory.inventory = await call("GET", "/api/inventory"); },
-    draw: () => [
-      ...head("Gap 5, in part · Showing what was decided", "One list",
-        "Every column marked as personal, with whose data it is, read from the catalogue, the database's own list of tables, columns and types.", article25()),
-      memory.inventory ? el("div", { className: "row g-3" },
-        el("div", { className: "col-5" },
-          el("h2", { className: "h6 fw-bold mb-1", textContent: "The query" }), snippet(memory.inventory.query),
-          note("The view behind it is built from pg_attribute, pg_class, pg_namespace, pg_type and pg_description."),
-          el("h2", { className: "h6 fw-bold mt-2 mb-1", textContent: "The view" }), viewBox(memory.inventory.view)),
-        el("div", { className: "col-7" },
-          table(["Table", "Column", "Kind", "Whose data"], memory.inventory.rows.map(r => el("tr", {},
-            ...[r.table, r.column, r.kind, r.subject].map(v => el("td", { className: "py-0 small", textContent: v }))))))) : waiting(),
-    ],
-  },
-  {
-    load: async () => { memory.change = (await call("GET", "/api/check/change")).sql; },
     draw: () => {
-      const result = memory.checked;
-      const box = (width, title, ...children) => el("div", { className: width }, card(title, "h-100", ...children));
+      const inv = memory.inventory;
+      const groups = [];
+      for (const r of inv ? inv.rows : []) {
+        let x = groups.find(x => x.kind === r.kind && x.subject === r.subject);
+        if (!x) groups.push(x = { kind: r.kind, subject: r.subject, n: 0 });
+        x.n++;
+      }
       return [
-        ...head("The safety net", "The check", "The team can run a check that finds a new column with no decision.", article25()),
-        el("div", { className: "row g-2" },
-          box("col-4", "1. A developer's change",
-            memory.change ? snippet(memory.change.replace(" ADD COLUMN", "\n  ADD COLUMN")) : waiting(),
-            note("The database accepts this. It does not block it."),
-            actButton("Run the check on this change", async () => { memory.checked = await call("POST", "/api/check/demo"); }),
-            result && note("This was a test. Nothing was saved.")),
-          box("col-4", "2. How the check decides", snippet(CHECK_RULE),
-            note("It reads the catalogue, so it also sees the new one.")),
-          box("col-4", "3. Result",
-            !result ? quietText("Not run yet.") : snippet(
-              result.passed ? "CHECK OK" : "CHECK FAILED\n" + result.problems.map(p => p.column + "\n  " + p.problem.replace(": ", ":\n  ").replace(" has no", "\n  has no").replace(" and no", "\n  and no")).join("\n"),
-              result.passed ? "bg-success-subtle border-success" : "bg-danger-subtle border-danger text-danger-emphasis fw-bold"),
-            result && !result.passed && note("Two ways to fix it. The developer decides which:"),
-            result && !result.passed && snippet(FIXES))),
+        ...head("Gap 5, in part · Showing what was decided", "One list",
+          "One query lists every personal column and whose data it holds, read from the marks."),
+        inv ? cards(2,
+          card("The list: " + plural(inv.rows.length, "marked column", "marked columns"), "h-100",
+            table(["Mark", "Whose data", "Columns"], groups.map(x => el("tr", {},
+              ...[x.kind, x.subject, x.n].map(v => el("td", { className: "py-0 small", textContent: v }))))),
+            fold(table(["Table", "Column", "Mark", "Whose data"], inv.rows.map(r => el("tr", {},
+              ...[r.table, r.column, r.kind, r.subject].map(v => el("td", { className: "py-0 small", textContent: v }))))))),
+          card("Where the list comes from", "h-100",
+            para("The catalogue is the database's own list of its tables, columns and types. A view (a saved query) reads it and keeps the marked columns."),
+            para("Nobody types the list: a new marked column is on it at once."),
+            fold(snippet(inv.query), note("The view is built from pg_attribute, pg_class, pg_namespace, pg_type and pg_description, the catalogue's own tables."), viewBox(inv.view)))) : waiting(),
+        means("later scenes use this list as their work list, so a new marked column is picked up without a change in the code."),
       ];
     },
   },
+  // 9
+  {
+    gap: 4,
+    load: async () => { memory.change = (await call("GET", "/api/check/change")).sql; },
+    draw: () => {
+      const result = memory.checked;
+      return [
+        ...head("The safety net", "The check", "A check finds a new column that has no decision and fails, so someone has to decide."),
+        cards(3,
+          card("1. A developer's change", "h-100",
+            memory.change ? snippet(memory.change.replace(" ADD COLUMN", "\n  ADD COLUMN")) : waiting(),
+            note("The database accepts this. It does not block it."),
+            press("the button and look for a red result that names the new column."),
+            el("div", {}, actButton("Run the check on this change", async () => { memory.checked = await call("POST", "/api/check/demo"); })),
+            result && note("The change was a test, and was undone.")),
+          card("2. How the check decides", "h-100",
+            para("For each column it asks: is it marked as personal with a subject, or does a note say personal=no? If neither, it reports the column."),
+            note("It reads the catalogue, so it also sees the new column. It is a check a build can run (here: make check)."),
+            fold(snippet(CHECK_RULE), note("partitions are the parts of one large table; a list of exceptions is kept in db/check/allowlist.txt."))),
+          card("3. The result", "h-100",
+            !result ? quietText("Not run yet.") : [
+              verdict(result.passed, result.passed ? "The check passed." : "The check failed: a column has no decision. Someone must mark it as personal, or say it is not.", result.passed ? "success" : "danger"),
+              fold(snippet(result.passed ? "CHECK OK" : "CHECK FAILED\n" + result.problems.map(p => p.column + "\n  " + p.problem.replace(": ", ":\n  ").replace(" has no", "\n  has no").replace(" and no", "\n  and no")).join("\n"),
+                result.passed ? "bg-success-subtle border-success" : "bg-danger-subtle border-danger text-danger-emphasis fw-bold"),
+                ...(result.passed ? [] : [note("Two ways to fix it. The developer decides which:"), snippet(FIXES)])),
+            ])),
+        ranCard((memory.ran || {})[current]),
+        means("nobody can forget to decide: a column is either marked as personal or says personal=no.", "GDPR Article 25(1), data protection by design"),
+      ];
+    },
+  },
+  // 10
   {
     draw: () => {
       const result = memory.marked;
       const steps = [
         { title: "Change the type", sql: "ALTER TABLE ... ALTER COLUMN note\n  TYPE personal_text;",
-          lines: ["The field was varchar(100): text of at most 100 characters. It becomes the marking type, and the table is not copied.",
-            "Lost: the marking type has no length limit."] },
+          lines: ["The column was varchar(100). It becomes the marking type and the table is not copied.", "Lost: the limit of 100 characters."],
+          more: "The change takes a short lock on the table. The job asks for it with a time limit of 2 seconds, so it gives up instead of making every other query queue behind it." },
         { title: "Put the limit back", sql: "ALTER TABLE ...\n  ADD CONSTRAINT note_length\n  CHECK (char_length(note) <= 100)\n  NOT VALID;",
-          lines: ["Step 1 lost the limit. A rule on the column gives it back for new values at once and does not read the stored rows yet."] },
-        { title: "Test the rows already stored", sql: "ALTER TABLE ... VALIDATE CONSTRAINT\n  note_length;",
-          lines: ["Step 2 left the old rows unchecked. The database now checks each stored row against the rule while reads and writes go on. After it the limit holds for old and new rows."],
-          more: "Only this step lets other queries keep reading and writing meanwhile: a rule added without NOT VALID scans the whole table with every read and write blocked." },
+          lines: ["A rule on the column gives the limit back for new values at once. It does not read the stored rows yet."] },
+        { title: "Test the stored rows", sql: "ALTER TABLE ... VALIDATE CONSTRAINT\n  note_length;",
+          lines: ["The database now tests every stored row against the rule, while reads and writes go on."],
+          more: "This is a rule on a column, so writes go on. A rule on a type (previous caveats) makes writes wait. A rule added without NOT VALID would scan the whole table with every read and write blocked." },
       ];
       return [
         ...head("Tables that already exist", "Mark a table that holds rows",
-          "A field that already holds data can be marked without copying the table and without losing its old length limit.", article25()),
+          "A column that already holds data can be marked without copying the table and without losing its length limit."),
         el("div", { className: "d-flex flex-wrap align-items-center gap-3 mb-3" },
+          press("the button and look for “Copied the table: no” three times."),
           actButton("Mark the column", async () => { memory.marked = await call("POST", "/api/mark-existing"); }),
-          el("div", { className: "d-flex flex-column" },
-            note("A table of 50,000 rows, with a varchar(100) column, is made for this and removed again."),
-            note("A field whose old type had no limit needs step 1 only."))),
+          note("A table of 50,000 rows with a varchar(100) column is made for this and removed again. A column whose old type had no limit needs step 1 only.")),
         cards(3, ...steps.map((st, i) => card([stepBadge(i + 1), st.title], "h-100",
           snippet(st.sql),
-          ...st.lines.map(t => el("p", { className: "mb-0", textContent: t })),
+          ...st.lines.map(t => para(t)),
           result ? el("p", { className: "mb-0 fw-bold " + (result.steps[i].rewritten ? "text-danger-emphasis" : "text-success-emphasis"),
-            textContent: "Copied the table: " + (result.steps[i].rewritten ? "yes" : "no") + ", " + result.steps[i].ms.toFixed(1) + " ms" }) : quietText("Not run yet."),
+            textContent: "Copied the table: " + (result.steps[i].rewritten ? "yes" : "no") + ", " + result.steps[i].ms.toFixed(1) + " ms (thousandths of a second)" }) : quietText("Not run yet."),
           st.more ? fold(note(st.more)) : null))),
-        result ? el("div", { className: "alert alert-secondary small mt-3 mb-0", role: "note", textContent: "A value of 150 characters is now refused: " + result.longValueError + "." }) : null,
+        result ? verdict(true, "Nothing was copied and no read or write was held up. A value of 150 characters is now refused: " + result.longValueError + ".") : null,
+        ranCard((memory.ran || {})[current]),
+        means("a big table can be marked without a long stop: a copy would hold up other queries until it ends. Next: the five gaps, starting with who did it.", "GDPR Article 25(1), data protection by design"),
       ];
     },
   },
+  // 11
   {
     gap: 0,
     load: async () => { memory.actors = await call("GET", "/api/actors"); },
     draw: () => {
       const a = memory.actors;
       return [
-        ...head("Gap 1 · Who did it", "Who did it: the problem, and two kinds of column",
-          "A record needs to say who did it. It does not need that person's e‑mail address.", article51c()),
-        a ? el("div", { className: "row g-2" },
-          el("div", { className: "col-5" }, card("Stored now: work orders", "h-100", whoTable(a.workOrders))),
-          el("div", { className: "col-3" }, card("Two kinds of column", "h-100",
-            el("p", { className: "small mb-1", textContent: "The id of the user is enough. The e‑mail address can stay in the user store, a separate system." }),
-            el("p", { className: "small mb-1", textContent: "But \"performed by\" is typed by a person. It may name someone who is no user, so a program must leave it alone." }),
-            el("p", { className: "small mb-0" }, "Two kinds, two marks: ", code("personal_actor"), " for what a program writes, ", code("personal_text"), " for what a person types."))),
-          el("div", { className: "col-4" }, card("Every column of the actor type", "h-100",
-            snippet(a.query),
-            table(["Column", "Values", "With e‑mail"], a.columns.map(c => el("tr", {},
-              el("td", { className: "py-0 small", textContent: c.table + "." + c.column }),
+        ...head("Gap 1 · Who did it", "Who did it: the starting point, and two kinds of column",
+          "A record needs to say who did it, and that takes the user's id, not the user's e‑mail address."),
+        a ? cards(3,
+          card("Stored now: work orders", "h-100", whoTable(a.workOrders),
+            note("Some who-did-it values are e‑mail addresses on purpose: they are the starting point."),
+            fold(para("A value like apikey:7 is a program using key 7, system is the system itself, and unknown means no user matches. A work order is a job a technician does for a customer."))),
+          card("Two kinds of column", "h-100",
+            para("Created by and closed by are written by a program: an id is enough. The e‑mail can stay in the user store."),
+            para("Performed by is typed by a person, and may name someone who is no user, so a program must leave it alone."),
+            el("p", { className: "small mb-0" }, "Two marks: ", code("personal_actor"), " for what a program writes, ", code("personal_text"), " for what a person types.")),
+          card("Every column of the actor type", "h-100",
+            table(["Column", "Values", "With an @"], a.columns.map(c => el("tr", {},
+              el("td", { className: "py-0 small text-break", textContent: c.table + "." + c.column }),
               el("td", { className: "py-0 small", textContent: c.values }),
               el("td", { className: "py-0 small", textContent: c.emails })))),
-            note("This list is one query. The job in the next scene uses it as its work list.")))) : waiting(),
+            note("This is one query. The job in the next scene uses it as its work list."),
+            fold(snippet(a.query)))) : waiting(),
+        means("an id leaves fewer copies of an e‑mail address to protect and to delete. The next scene replaces the addresses."),
       ];
     },
   },
+  // 12
   {
     gap: 0,
     load: async () => { memory.actors = await call("GET", "/api/actors"); },
     draw: () => {
-      const rep = memory.report, tried = memory.tried, a = memory.actors;
+      const rep = memory.report, a = memory.actors;
       // The state of the database tells that the job has run, also after a reload.
       const ran = Boolean(rep) || Boolean(state && state.applied.includes(GAPS[0].fix));
-      const counts = () => a ? table(["Column", "Values", "With an @"], a.columns.map(c => el("tr", {},
+      const first = rep && !rep.alreadyDone;
+      const sum = k => first ? rep.columns.reduce((s, c) => s + c[k], 0) : 0;
+      const counts = (cols, heads) => table(heads, cols.map(c => el("tr", {},
         el("td", { className: "py-0 small text-break", textContent: c.table + "." + c.column }),
-        el("td", { className: "py-0 small", textContent: c.values }),
-        el("td", { className: "py-0 small", textContent: c.emails })))) : waiting();
+        ...(first && cols === rep.columns ? [c.ids, c.unknown, c.stayed] : [c.values, c.emails]).map(v => el("td", { className: "py-0 small", textContent: v })))));
       return [
         ...head("Gap 1 · Who did it", "The conversion, driven by the marks",
-          "The job asks the catalogue for every column of the actor type and replaces each e‑mail with the user's id.", article51c()),
-        el("div", { className: "row g-2" },
-          el("div", { className: "col-5" }, card("1. The job", "h-100",
-            el("div", { className: "mb-2" }, actButton("Convert the e-mails to ids", async () => { memory.report = await call("POST", "/api/gap1/convert"); memory.tried = null; memory.actors = await call("GET", "/api/actors"); })),
-            !ran ? quietText("Not run yet.") : rep && !rep.alreadyDone ? table(["Column", "Ids", "Unknown", "Stayed"], rep.columns.map(c => el("tr", {},
-              el("td", { className: "py-0 small text-break", textContent: c.table + "." + c.column }),
-              ...[c.ids, c.unknown, c.stayed].map(v => el("td", { className: "py-0 small", textContent: v })))))
-              : [note(rep ? "Already done. Nothing was changed." : "The job has run. A second run changes nothing."), counts()],
-            rep && !rep.alreadyDone && note("Ids: now the user's id. Unknown: no user of that customer (a company that uses the app; the database column is called tenant_id) has that e‑mail, for example a person who has left. An e\u{2011}mail that belongs to two users is never made unknown: the job stops instead."),
-            ran && note("Rule: no value with an @. The database tested every stored value against it and none holds an @. The rule stands in for \"no e‑mail\": an id that holds an @ would be refused, and a name would pass."),
-            note("When a screen needs the e‑mail, it asks the user store."))),
-          el("div", { className: "col-7" },
-            card("The same rows now", "mb-2", memory.actors ? whoTable(memory.actors.workOrders) : waiting()),
-            card("2. Try to save an e‑mail", "",
-              actButton("Try to save an e-mail", async () => { memory.tried = await call("POST", "/api/gap1/try-email"); }),
-              tried && el("div", { className: "small border rounded p-2 text-break " + (tried.accepted ? "bg-warning-subtle" : "bg-success-subtle border-success") },
-                el("div", { textContent: tried.table + "." + tried.column + (tried.accepted ? " accepted the e‑mail." : " refused it:") }),
-                el("div", { textContent: tried.accepted ? "The rule is not there yet." : tried.error })),
-              tried && note("This was a test. Nothing was saved.")))),
+          "One job asks the marks for every who-did-it column and replaces each e‑mail with the user's id."),
+        cards(3,
+          card("1. The job, in three steps", "h-100",
+            el("ol", { className: "ps-3 mb-0 small" },
+              el("li", { textContent: "Add the rule “no value with an @”, NOT VALID: new e‑mails are refused at once." }),
+              el("li", { textContent: "Ask the user store for each e‑mail's id, 200 at a time, and write the ids." }),
+              el("li", { textContent: "VALIDATE the rule. It makes writes wait on every table that uses the type." })),
+            press("the button and look for ids in place of e‑mails."),
+            el("div", {}, actButton("Convert the e‑mails to ids", async () => { memory.report = await call("POST", "/api/gap1/convert"); memory.actors = await call("GET", "/api/actors"); }))),
+          card("2. The result", "h-100",
+            !ran ? quietText("Not run yet.") : [
+              verdict(true, first
+                ? "Done: " + plural(sum("ids"), "e‑mail", "e‑mails") + " became user ids, " + sum("unknown") + " became “unknown” (no user has that e‑mail), and " + plural(sum("stayed"), "value", "values") + " were ids already and stayed."
+                : "Already done. The first run replaced the e‑mails with ids, or with “unknown” where no user matched, and the rule now stands. A second run changes nothing."),
+              fold(...(first ? [counts(rep.columns, ["Column", "Ids", "Unknown", "Stayed"]),
+                note("Unknown: no user of that customer (a company that uses the app; the database column is called tenant_id) has that e‑mail, for example a person who has left. An e‑mail that belongs to two users is never made unknown: the job stops instead.")]
+                : [a ? counts(a.columns, ["Column", "Values", "With an @"]) : waiting()]),
+                note("The rule is “no value with an @”. The database tested every stored value against it. An id holding an @ would be refused, and a name without an @ would pass.")),
+            ]),
+          card("3. The same rows now", "h-100", a ? whoTable(a.workOrders) : waiting(),
+            note("Performed by is typed by a person, so the job leaves it alone."))),
+        ranCard((memory.ran || {})[current]),
+        means("the marks found every column and the job needed no table name. Next: the database must keep e‑mails out.", "GDPR Article 5(1)(c), data minimisation"),
       ];
     },
   },
+  // 13
+  {
+    gap: 0,
+    draw: () => {
+      const tried = memory.tried;
+      const ruleOn = Boolean(state && state.applied.includes(GAPS[0].fix));
+      return [
+        ...head("Gap 1 · Who did it", "The rule refuses an e‑mail",
+          "After the conversion, the database itself refuses an e‑mail in a who-did-it column."),
+        cards(2,
+          card("Try to save an e‑mail", "h-100",
+            press("the button and look for “refused”."),
+            el("div", {}, actButton("Try to save an e‑mail", async () => { memory.tried = await call("POST", "/api/gap1/try-email"); })),
+            note(ruleOn ? "The rule is in place: the previous scene added it." : "The rule is not in place yet: press the button of the previous scene first."),
+            note("The save is a test, and is undone.")),
+          card("The result", "h-100",
+            !tried ? quietText("Not run yet.") : [
+              verdict(!tried.accepted, tried.accepted
+                ? "Accepted: the rule is not in place yet. Go back one scene and press the conversion first."
+                : "Refused. " + tried.table + "." + tried.column + " would not take the e‑mail, so an e‑mail cannot get back into these columns by mistake."),
+              fold(note(tried.error || "No error.")),
+            ])),
+        ranCard((memory.ran || {})[current]),
+        means("the protection lasts: the rule guards every later save. When a screen needs the e‑mail, it asks the user store. Next gap: contact data of other people.", "GDPR Article 5(1)(c), data minimisation"),
+      ];
+    },
+  },
+  // 14
   {
     gap: 1,
     load: async () => { memory.inventory = await call("GET", "/api/inventory"); memory.gap2 = await call("GET", "/api/gap2"); },
     draw: () => {
       const g = memory.gap2;
-      // One row per kind and whose-data pair, counted from the catalogue.
       const groups = [];
       for (const r of memory.inventory ? memory.inventory.rows : []) {
         let x = groups.find(x => x.kind === r.kind && x.subject === r.subject);
@@ -478,86 +598,113 @@ const SCENES = [
         x.n++;
       }
       return [
-        ...head("Gap 2 · Contact data of other people", "Contact data of other people: the problem, and three levels",
-          "Names, phone numbers, e‑mails, addresses and identity numbers of contact persons and staff are kept in the database. Most of it is plain text, and the team can pick another level for each kind.", article32()),
-        g && memory.inventory ? el("div", { className: "row g-2" },
-          el("div", { className: "col-4" }, card("Stored now: the first row of each table", "h-100", ...g.stored.map(t => [
-            el("h3", { className: "h6 small fw-bold mb-0 mt-1", textContent: t.table }),
+        ...head("Gap 2 · Contact data of other people", "Contact data of other people: the starting point, and three levels",
+          "Contact details of other people are stored as readable text, and the team picks a level of protection for each kind."),
+        g && memory.inventory ? cards(3,
+          card("Stored now: the first row of each table", "h-100", ...g.stored.map(t => [
+            el("h3", { className: "h6 small fw-bold mb-0", textContent: t.table }),
             el("table", { className: "table table-sm small mb-0" }, el("tbody", {}, ...t.columns.map((c, i) => el("tr", {},
               el("td", { className: "py-0 text-body-secondary", textContent: c }),
               el("td", { className: "py-0 text-break" }, ...cutLong(t.row && t.row[i] !== null ? t.row[i] : "–")))))),
-          ]))),
-          el("div", { className: "col-4" }, card("The level is a decision", "h-100",
-            el("p", { className: "small mb-1", textContent: "The level was rarely a written decision. The marks give a place to record it. The law asks for a level of protection that fits the risk. It does not order encryption of everything." }),
-            el("p", { className: "small fw-bold mb-0", textContent: "Three levels a team can choose, for each kind of data:" }),
-            el("ol", { className: "small ps-3 mb-1" },
-              el("li", { textContent: "Readable, with limited access: the people and programs that may read the table." }),
-              el("li", { textContent: "Masked on screen: shown as *** and revealed only through a recorded \"reveal\"." }),
+          ])),
+          card("Three levels to choose from", "h-100",
+            el("ol", { className: "small ps-3 mb-0" },
+              el("li", { textContent: "Readable, with limited access: only the roles and programs that are granted the right may read the table." }),
+              el("li", { textContent: "Masked on screen: shown as ***, and revealed only through a recorded “reveal”." }),
               el("li", { textContent: "Encrypted by the application: the database holds only ciphertext, text that cannot be read without a key." })),
-            el("p", { className: "small mb-1", textContent: "Encryption has a price: an encrypted value cannot be searched by a part of it, and every screen and export must decrypt it." }),
-            el("p", { className: "small fw-bold mb-0", textContent: "The team decides the level for each kind of data. This demo decides nothing." }))),
-          el("div", { className: "col-4" }, card("The list a team fills in", "h-100",
+            fold(para("The law asks for a level of protection that fits the risk. It does not order encryption of everything."),
+              para("Encryption has a price: an encrypted value cannot be searched by a part of it, and every screen and export must decrypt it."))),
+          card("The list the team fills in", "h-100",
             table(["Kind", "Whose data", "Columns", "Level"], groups.map(x => el("tr", {},
               el("td", { className: "py-0 small text-nowrap", textContent: x.kind }),
               el("td", { className: "py-0 small", textContent: x.subject }),
               el("td", { className: "py-0 small", textContent: x.n }),
-              el("td", { className: "py-0 small text-body-secondary", textContent: "" }))), ""),
-            note("Read from the catalogue. The column \"Level\" is empty: it is to be decided by the team.")))) : waiting(),
+              el("td", { className: "py-0 small text-body-secondary", textContent: "to decide" }))),
+            note("Read from the marks. The team decides the level of each kind; this demo decides nothing."),
+            note("This list shows what is stored. After the next scene, a stored identity number reads enc:v1:... (ciphertext), not the number.")))) : waiting(),
+        means("the marks give a place to write the level down for each kind. The next scene takes one kind as an example.", "GDPR Article 32(1), security of processing"),
       ];
     },
   },
+  // 15
   {
     gap: 1,
     load: async () => { memory.gap2 = await call("GET", "/api/gap2"); },
     draw: () => {
-      const g = memory.gap2, rep = memory.encrypted, rev = memory.revealed, tried = memory.readable;
-      const on = Boolean(g && g.columns.length);
+      const g = memory.gap2, rep = memory.encrypted;
       const done = Boolean(rep) || Boolean(state && state.applied.includes(GAPS[1].fix));
-      const first = rep && rep.columns && rep.columns[0];
-      const pick = (id, options, value) => el("select", { id, className: "form-select form-select-sm mb-2", disabled: busy || !on,
+      const first = rep && !rep.alreadyDone && rep.columns && rep.columns[0];
+      return [
+        ...head("Gap 2 · Contact data of other people", "One level on one kind: encrypt an identity number",
+          "Suppose the team picks “encrypted” for the identity number of a technician: the application scrambles each stored value with a key."),
+        g ? cards(3,
+          card("1. The decision, in three steps", "h-100",
+            el("ol", { className: "ps-3 mb-0 small" },
+              el("li", { textContent: "Record the decision: the column gets the type personal_national_id." }),
+              el("li", { textContent: "Add the rule “the stored form of an encrypted value”, NOT VALID." }),
+              el("li", { textContent: "Encrypt every stored value in the program, then VALIDATE the rule. It makes writes wait on every table that uses the type." })),
+            press("the button and look for the value before and after."),
+            el("div", {}, actButton("Record the decision and encrypt", async () => { memory.encrypted = await call("POST", "/api/gap2/encrypt"); memory.gap2 = await call("GET", "/api/gap2"); memory.revealed = null; memory.readable = null; }))),
+          card("2. The result", "h-100",
+            !done ? quietText("Not run yet.") : [
+              first && rep.sample
+                ? verdict(true, "Done. " + plural(first.encrypted, "value", "values") + " of " + first.table + "." + first.column + " are encrypted now. One value before: " + rep.sample.before + ". After: " + rep.sample.after)
+                : verdict(true, "Already done. The first run encrypted the identity numbers in the program: now " + g.columns.map(c => c.stored + " of " + c.values + " stored values in " + c.table + "." + c.column).join(", ") + " are in the stored form of an encrypted value."),
+              fold(first ? el("div", { className: "small" },
+                  el("div", {}, "Type: ", code(first.before), " → ", code(rep.kind)),
+                  rep.sample && el("div", { className: "text-break" }, "Before: ", code(rep.sample.before)),
+                  rep.sample && el("div", { className: "text-break" }, "After: ", code(rep.sample.after))) : null,
+                note("The database tests the shape of every stored value. It cannot test that the bytes are really ciphertext.")),
+            ]),
+          card("3. The key", "h-100",
+            para("The cipher is AES-256-GCM. The key is a file in a separate volume (storage area) of the demo."),
+            para("The database never holds it. A lost key is never replaced, and the values it locked stay unreadable."),
+            fold(note("The key is never in the repository, the database or an environment variable. Only this job makes it. An encrypted value is bound to its table, column and row key: a renamed table or column needs re-encryption.")))) : waiting(),
+        ranCard((memory.ran || {})[current]),
+        means("the database holds only scrambled values, and only the application with the key can read them. Next: using the column.", "GDPR Article 32(1), security of processing"),
+        el("p", { className: "small mb-0 mt-2", textContent: "Not built here: a second column can hold a keyed hash of the value (a short code made from it with a secret key), so two rows can be matched without decrypting." }),
+      ];
+    },
+  },
+  // 16
+  {
+    gap: 1,
+    load: async () => { memory.gap2 = await call("GET", "/api/gap2"); },
+    draw: () => {
+      const g = memory.gap2, rev = memory.revealed, tried = memory.readable;
+      const on = Boolean(g && g.columns.length);
+      const pick = (id, options, value) => el("select", { id, className: "form-select form-select-sm mb-1", disabled: busy || !on, ariaLabel: id === "purpose" ? "Purpose" : "Row to reveal",
         onchange: e => { memory[id] = e.target.value; } },
         ...options.map(o => el("option", { value: o.value, selected: String(o.value) === String(value), textContent: o.text })));
       const purposes = g ? g.purposes.map(x => ({ value: x, text: x.replaceAll("_", " ") })) : [];
       const rows = g ? g.masked.map(m => ({ value: m.table + "|" + m.column + "|" + m.id, text: m.table + "." + m.column + ", row " + m.id + " (" + m.value + ")" })) : [];
       return [
-        ...head("Gap 2 · Contact data of other people", "One level on one kind, as an example",
-          "Suppose the team picks \"encrypted\" for the identity number of a technician.", article32()),
-        g ? el("div", { className: "row g-2" },
-          el("div", { className: "col-4" }, card("1. The decision, recorded and acted on", "h-100",
-            el("div", { className: "mb-2" }, actButton("Record the decision and encrypt", async () => { memory.encrypted = await call("POST", "/api/gap2/encrypt"); memory.gap2 = await call("GET", "/api/gap2"); memory.revealed = null; memory.readable = null; })),
-            !done ? quietText("Not run yet.") : [
-              first ? el("div", { className: "small" },
-                el("div", {}, "Type: ", code(first.before), " → ", code(rep.kind)),
-                memory.encrypted.sample && el("div", {}, "Before: ", code(memory.encrypted.sample.before)),
-                memory.encrypted.sample && el("div", { className: "text-break" }, "After: ", code(memory.encrypted.sample.after)),
-                el("div", {}, "Values encrypted: " + first.encrypted)) : null,
-              rep && rep.alreadyDone ? note("Already done. Nothing was changed.") : null,
-              !first ? el("div", { className: "small" }, ...g.columns.map(c => el("div", {}, c.table + "." + c.column + ": " + c.stored + " of " + c.values + " values in the stored form"))) : null,
-              note("The database tests the shape of every stored value. It cannot test that the bytes are really ciphertext.")])),
-          el("div", { className: "col-4" }, card("2. Reveal one value", "h-100",
+        ...head("Gap 2 · Contact data of other people", "Using the encrypted column",
+          "Once a column is encrypted, the database refuses a readable value, and a reveal needs a reason and leaves a record."),
+        g ? cards(2,
+          card("1. The database refuses a readable value", "h-100",
+            press("the button and look for “refused”."),
+            el("div", {}, actButton("Try to save a readable value", async () => { memory.readable = await call("POST", "/api/gap2/try-readable"); }, !on)),
+            !on ? quietText("Waiting for the decision: press the button of the previous scene first.") : null,
+            tried && verdict(!tried.accepted, tried.accepted ? "Accepted: the rule is not there yet." : "Refused. " + tried.table + "." + tried.column + " takes only an encrypted value now."),
+            tried && fold(note(tried.error || "No error."), note("The save is a test, and is undone."))),
+          card("2. Reveal one value, with a reason", "h-100",
+            press("the button and look for the value and its audit line."),
             rows.length ? [pick("purpose", purposes, memory.purpose), pick("row", rows, memory.row)] : quietText(on ? "No row holds a value to reveal." : "Waiting for the decision."),
-            rows.length ? el("div", { className: "mb-2" }, actButton("Reveal one value", async () => {
+            rows.length ? el("div", {}, actButton("Reveal one value", async () => {
               const [table, column, id] = (memory.row || (rows[0] && rows[0].value)).split("|");
               const q = new URLSearchParams({ table, column, row: id, purpose: memory.purpose || purposes[0].value });
               memory.revealed = await call("POST", "/api/gap2/reveal?" + q);
             }, !on)) : null,
-            rev && (rev.refused ? note(rev.refused) : el("div", { className: "small border rounded p-2 text-break bg-success-subtle border-success" },
-              el("div", {}, "Value: ", code(rev.value)),
-              el("div", { className: "mt-1" }, "Audit line " + rev.audit.id + ": " + rev.audit.actor + " did " + rev.audit.action + " on " + rev.audit.table + "." + rev.audit.column +
-                ", row " + rev.audit.rowId + ", for " + rev.audit.purpose.replaceAll("_", " ") + ", at " + new Date(rev.audit.at).toLocaleTimeString("en-GB") + ". The value is not in the line."))),
-            null)),
-          el("div", { className: "col-4" }, card("3. Try to save a readable value", "h-100",
-            el("div", { className: "mb-2" }, actButton("Try to save a readable value", async () => { memory.readable = await call("POST", "/api/gap2/try-readable"); }, !on)),
-            tried && el("div", { className: "small border rounded p-2 text-break " + (tried.accepted ? "bg-warning-subtle" : "bg-success-subtle border-success") },
-              el("div", { textContent: tried.table + "." + tried.column + (tried.accepted ? " accepted it." : " refused it:") }),
-              el("div", { textContent: tried.accepted ? "The rule is not there yet." : tried.error })),
-            tried && note("This was a test. Nothing was saved."),
-            !on && quietText("Waiting for the decision.")))) : waiting(),
-        el("p", { className: "small fw-bold mt-2 mb-0", textContent: "The application encrypts; the database only tests the shape." }),
-        el("p", { className: "small mb-0", textContent: "The team decides the level; this is one example. Not built here: a second column can hold a keyed hash of the value (a short code made from it with a secret key), so two rows can be matched without decrypting." }),
+            rev && (rev.refused ? verdict(false, rev.refused) : verdict(true, "Revealed: " + rev.value + ". An audit line (a recorded entry that says who read what, and why) was written first: " + rev.audit.actor + " did " + rev.audit.action + " on " + rev.audit.table + "." + rev.audit.column + ", row " + rev.audit.rowId + ", for " + rev.audit.purpose.replaceAll("_", " ") + ", at " + timeOf(rev.audit.at) + ". The value is not in the line.")),
+            note("A purpose is a reason picked from a fixed list of three; the database refuses any other. The demo has no sign-in, so every reveal names one made-up user."),
+            fold(note("The audit line is written before the value is opened, in one transaction (steps that all happen or none do): a failed write means nothing is opened. The purposes are fixed in the database and in the program, and change together.")))) : waiting(),
+        ranCard((memory.ran || {})[current]),
+        means("the number can still be read, but only for a stated reason, and every read leaves a record. The application encrypts; the database tests only the shape.", "GDPR Article 32(1), security of processing"),
       ];
     },
   },
+  // 17
   {
     gap: [0, 3],
     load: async () => { memory.trail = await call("GET", "/api/trail"); },
@@ -567,29 +714,31 @@ const SCENES = [
       const line = t && (done ? done.line : t.last);
       const copied = copy ? copy.marked.filter(f => copy.old[f] !== null || copy.new[f] !== null) : [];
       return [
-        ...head("Gaps 1 and 4 · Who did it, Deletion in time", "A trail of changes can copy personal data",
-          "Many systems record every change with a trigger, a small routine inside the database that runs on each change. A simple one copies the old and the new row.",
-          articleLink("GDPR Article 5(1)(c), data minimisation, and 5(1)(e), storage limitation")),
-        t ? el("div", { className: "row g-2" },
-          el("div", { className: "col-4" }, card("What a copy-everything trigger would store", "h-100",
-            quietText("Made now from one real change, rolled back. Never stored."),
+        ...head("Gaps 1 and 4 · Who did it, Deletion in time", "A trail of changes without copies of personal data",
+          "A trail records every change. A simple trigger would copy each old and new row into it, personal values included."),
+        t ? cards(3,
+          card("What a simple trigger would copy", "h-100",
+            note("A trigger is a small routine in the database that runs on each change. This copy is made now from one real change, and is never stored."),
             table(["Field", "Copied value"], copied.map(f => el("tr", {},
               el("td", { className: "py-0 small", textContent: f }),
               el("td", { className: "py-0 small" }, ...breakable(copy.old[f] === copy.new[f] ? showValue(copy.old[f]) : showValue(copy.old[f]) + " → " + showValue(copy.new[f])))))),
-            note("The copy holds " + plural(copied.length, "personal value", "personal values") + ", and it outlives the row."))),
-          el("div", { className: "col-4" }, card("What a trail needs", "h-100",
-            el("ol", { className: "small ps-3 mb-0" },
-              el("li", { textContent: "The copy is a second copy of every personal value." }),
-              el("li", { textContent: "A trail can still be needed: other rules and customer agreements can require one. The law allows a trail for a stated purpose and period (the article above is a pointer, not legal advice)." }),
-              el("li", { textContent: "It needs who (an id), when, which record and which fields changed. A personal value only where a rule requires it." }),
-              el("li", { textContent: "What a given trail must keep is decided by the rules and agreements that apply, not by the developer. Here a line holds user ids, record ids, field names and the values of fields marked as not personal: no name, phone number, address or identity number." })))),
-          el("div", { className: "col-4" }, card("A real change", "h-100",
-            el("div", { className: "mb-2" }, actButton("Change a contact person", async () => { memory.changed = await call("POST", "/api/trail/change"); })),
+            note("The copy holds " + plural(copied.length, "personal value", "personal values") + ", and it outlives the row.")),
+          card("What the trail keeps instead", "h-100",
+            para("Who (an id), when, which record, and which fields changed. A marked field is named, with no value."),
+            para("The trigger decides by reading the field's type. It names no field."),
+            fold(para("A trail can still be needed: other rules and customer agreements can require one, for a stated purpose and period. They decide what it must keep, not the developer."),
+              para("The trail is the table audit_log. Its trigger, audit_row_change, needs a tenant_id column and a one-column bigint key, and is attached by hand to each new table. The actor comes from app.actor; unset gives “unknown”."))),
+          card("A real change", "h-100",
+            press("the button and compare: phone says “changed, no value kept”, active shows its values."),
+            el("div", {}, actButton("Change a contact person", async () => { memory.changed = await call("POST", "/api/trail/change"); })),
             line ? [quietText(done ? "The line the trigger wrote:" : "Newest line of the trail:"), lineTable(line)] : quietText("The trail has no line yet."),
-            note("The trigger decides by reading the field's type. It names no field.")))) : waiting(),
+            note("The button changes phone (personal) and active (not personal, so its values show)."))) : waiting(),
+        ranCard((memory.ran || {})[current]),
+        means("the trail still shows who changed what and when, without a second copy of anyone's phone number. The trail grows: next, its archive.", "GDPR Article 5(1)(c), data minimisation"),
       ];
     },
   },
+  // 18
   {
     gap: 3,
     load: async () => { memory.archive = await call("GET", "/api/archive"); },
@@ -600,71 +749,110 @@ const SCENES = [
       // The choice stays in the list after its folder is gone, so a second press answers that there is no folder.
       const options = [...new Set([...customers, ...(memory.tenant ? [Number(memory.tenant)] : [])])].sort((x, y) => x - y);
       return [
-        ...head("Gap 4 · Deletion in time", "A keep period set on the archive",
-          "The trail grows in the database. Moving it to cheaper storage does not end the duty to delete: it is the same data in a new place.",
-          articleLink("GDPR Article 5(1)(e), storage limitation")),
-        a ? el("div", { className: "row g-2" },
-          el("div", { className: "col-5" }, card("The rules of the archive", "h-100",
-            el("ol", { className: "small ps-3 mb-1" },
-              el("li", { textContent: "New lines go to a new file for each customer and month (months are UTC). A file is never rewritten." }),
-              el("li", { textContent: "The job reads the file back and compares the count and a checksum (a short code made from the content). Only then the export is recorded." }),
-              el("li", { textContent: "The database refuses to delete a line with no recorded export, and only the role that owns the table can record one. The job deletes a line that is exported and older than the keep period." }),
-              el("li", { textContent: "The files hold user ids, record ids, field names and the values of fields marked as not personal: no name, phone number, address or identity number. So a person's contact data never has to be searched for in old files." })),
-            note("The button keeps 0 days so the deletion shows at once. The period counts from the line's own time, and a line goes only if it is also exported. The default is " + a.keepDays + " days, an invented number for the team and the customer to decide."),
-            note("A real archive is a bucket (a folder at a cloud storage service) with a lifecycle rule (a rule on the bucket that deletes files after a set time). The role that runs the export could record a false one: a real system gives the export its own role and keeps the archive where the application cannot write."),
-            note("The trail names users by id, so it is kept for a period, not forever."))),
-          el("div", { className: "col-7" },
-            card("1. Run the daily export", "mb-2",
-              el("p", { className: "small mb-1" }, "Now: " + plural(a.lines, "line", "lines") + " in the database, " + a.exports + (a.exports === 1 ? " export" : " exports") + " recorded, in the archive: ",
-                ...(a.files.length ? a.files.flatMap((f, i) => [i ? ", " : "", path(f.tenant + "/" + f.month + "/" + f.name)]) : ["no file"]), "."),
-              el("div", { className: "mb-1" }, actButton("Run the daily export", async () => {
-                memory.exported = await call("POST", "/api/archive/export?keepDays=0");
-                memory.left = null;
-                memory.archive = await call("GET", "/api/archive");
-              })),
-              run && (run.refused ? note(run.refused) : run.busy ? note("Another export is running: this run did nothing.") : [
-                run.files.length ? el("div", { className: "small mb-1" }, "Written and confirmed (same count and checksum when read back):",
-                  ...run.files.map(f => el("div", {}, path(f.file), ", " + plural(f.lines, "line", "lines") + ", checksum " + shortSum(f.checksum)))) : note("No line was waiting: no file was written."),
-                note("Deleted from the database: " + run.deleted + ". Remaining: " + run.remaining + "."),
+        ...head("Gap 4 · Deletion in time", "A keep period on the archive",
+          "The trail grows in the database. Moving it to an archive does not end the duty to delete: it is the same data in a new place."),
+        a ? cards(3,
+          card("The rules of the archive", "h-100",
+            el("ol", { className: "small ps-3 mb-0" },
+              el("li", { textContent: "The archive is a set of files outside the database: one for each customer and month (months in UTC, world time), written once, never rewritten." }),
+              el("li", { textContent: "The job reads the file back and compares the count and a checksum (a short code made from the content). Only then is the export recorded." }),
+              el("li", { textContent: "A line is deleted from the database only when it is exported and older than the keep period." })),
+            note("Keep period: " + a.keepDays + " days by default, an invented number. The button below keeps 0 days, so the deletion shows at once."),
+            fold(para("The database refuses to delete a line with no recorded export, and only the role that owns the table (a database login with that right) can record one."),
+              para("The files hold user ids, record ids, field names and the values of fields marked as not personal: no name, phone number, address or identity number. The files are CSV, one per customer and month; the file name gives the first and last line id."),
+              note("A real archive is a bucket (a folder at a cloud storage service) with a lifecycle rule (a rule on the bucket that deletes files after a set time). A real system gives the export its own role and keeps the archive where the application cannot write."))),
+          card("1. Run the daily export", "h-100",
+            el("p", { className: "small mb-1" }, "Now: " + plural(a.lines, "line", "lines") + " in the database, " + a.exports + (a.exports === 1 ? " export" : " exports") + " recorded, in the archive: ",
+              ...(a.files.length ? a.files.flatMap((f, i) => [i ? ", " : "", path(f.tenant + "/" + f.month + "/" + f.name)]) : ["no file"]), "."),
+            !run && a.exports > 0 ? note("An export has already run: its lines left the database and now sit in the files above.") : null,
+            press("the button and look for “Deleted from the database”."),
+            el("div", {}, actButton("Run the daily export", async () => {
+              memory.exported = await call("POST", "/api/archive/export?keepDays=0");
+              memory.left = null;
+              memory.archive = await call("GET", "/api/archive");
+            })),
+            run && (run.refused ? note(run.refused) : run.busy ? note("Another export is running: this run did nothing.") : [
+              verdict(true, run.files.length ? plural(run.deleted, "line", "lines") + " moved from the database to " + plural(run.files.length, "file", "files") + ", each checked by count and checksum. " + run.remaining + " remain in the database." : "No line was waiting: no file was written."),
+              fold(...run.files.map(f => el("div", { className: "small" }, path(f.file), ", " + plural(f.lines, "line", "lines") + ", checksum " + shortSum(f.checksum))),
                 head4.length ? table(["Id", "Who", "Action", "Table", "Row", "Fields"], head4.map(r => el("tr", {},
-                  ...[r.id, r.actor, r.action, r.table, r.row, r.fields].map(v => el("td", { className: "py-0 small", textContent: v })))), "mb-0") : null,
-              ])),
-            card("2. A customer leaves", "",
-              el("div", { className: "d-flex gap-2 align-items-center mb-1" },
-                el("select", { id: "leaveTenant", className: "form-select form-select-sm w-auto", disabled: busy || !options.length,
-                  onchange: e => { memory.tenant = e.target.value; } },
-                  ...options.map(c => el("option", { value: c, selected: String(c) === String(memory.tenant || customers[0]), textContent: "Customer " + c }))),
-                actButton("A customer leaves: delete their folder", async () => {
-                  memory.tenant = memory.tenant || customers[0];
-                  memory.left = await call("POST", "/api/archive/leave?tenant=" + memory.tenant);
-                  memory.archive = await call("GET", "/api/archive");
-                }, !options.length)),
-              note("This removes the files only. The customer's rows in the database are a separate step."),
-              left && (left.refused ? note(left.refused) : [
-                table(["File", "Before", "After"], left.before.map(f => {
-                  const now = left.after.find(x => x.tenant === f.tenant && x.name === f.name);
-                  return el("tr", {}, ...[path(f.tenant + "/" + f.month + "/" + f.name), shortSum(f.checksum), now ? shortSum(now.checksum) + " same" : "deleted"].map(v => el("td", { className: "py-0 small" }, v)));
-                }), "mb-0"),
-                note("The files of the other customers have the same checksums."),
-              ])))) : waiting(),
+                  ...[r.id, r.actor, r.action, r.table, r.row, r.fields].map(v => el("td", { className: "py-0 small", textContent: v })))), "mb-0") : null),
+            ])),
+          card("2. A customer leaves", "h-100",
+            press("the button and look for the checksums of the other customers' files."),
+            el("div", { className: "d-flex gap-2 align-items-center" },
+              el("select", { id: "leaveTenant", className: "form-select form-select-sm w-auto", disabled: busy || !options.length, ariaLabel: "Customer",
+                onchange: e => { memory.tenant = e.target.value; } },
+                ...options.map(c => el("option", { value: c, selected: String(c) === String(memory.tenant || customers[0]), textContent: "Customer " + c }))),
+              actButton("A customer leaves: delete their folder", async () => {
+                memory.tenant = memory.tenant || customers[0];
+                memory.left = await call("POST", "/api/archive/leave?tenant=" + memory.tenant);
+                memory.archive = await call("GET", "/api/archive");
+              }, !options.length)),
+            !options.length ? quietText("No archive folder yet: run the export first.") : null,
+            note("This removes the files only. The customer's rows in the database are a separate step."),
+            left && (left.refused ? note(left.refused) : [
+              verdict(true, "The folder of the customer is deleted. The files of the other customers have the same checksums as before."),
+              fold(table(["File", "Before", "After"], left.before.map(f => {
+                const now = left.after.find(x => x.tenant === f.tenant && x.name === f.name);
+                return el("tr", {}, ...[f.tenant + "/" + f.month + "/" + f.name, shortSum(f.checksum), now ? shortSum(now.checksum) + " same" : "deleted"].map(v => el("td", { className: "py-0 small" }, v)));
+              }), "mb-0")),
+            ]))) : waiting(),
+        ranCard((memory.ran || {})[current]),
+        means("old trail lines leave the database after the keep period, and a departing customer's files can be deleted in one step.", "GDPR Article 5(1)(e), storage limitation"),
       ];
     },
   },
+  // 19
   {
     gap: 2,
     load: async () => { memory.gap3 = await call("GET", "/api/gap3"); },
     draw: () => {
-      const g = memory.gap3, s = memory.searched, lg = memory.logged, ck = memory.logChecked;
-      const monoLines = (rows, rowClass) => el("div", { className: "font-monospace small border rounded p-1 mb-1 bg-body-tertiary" }, ...rows.map(r => el("div", { className: rowClass || "" }, ...[].concat(r))));
-      const kv = pairs => el("table", { className: "table table-sm small mb-1" }, el("tbody", {}, ...pairs.map(([k, v]) => el("tr", {},
-        el("th", { className: "py-0 text-nowrap", scope: "row", textContent: k }), el("td", { className: "py-0", textContent: v })))));
-      // A line with no spaces may only break after a comma, never in the middle of a word.
-      const softBreak = v => v.split(/(?<=,)/).flatMap((p, i) => i ? [el("wbr"), p] : [p]);
+      const g = memory.gap3, s = memory.searched;
       const search = f => actButton("Search " + f.table + "." + f.column, async () => {
         // The text goes in the body: a URL reaches access logs and browser history.
         memory.searched = await call("POST", "/api/gap3/search", { table: f.table, column: f.column, text: memory.q === undefined ? g.text : memory.q, purpose: memory.purpose3 || g.purposes[0] });
       });
-      // The fmt lines of the five types print *** in every verb: one line says so, and any other output is shown as it is.
+      const ev = s && s.event, d = ev && ev.detail;
+      return [
+        ...head("Gap 3 · Logs", "Recording a read",
+          "A trigger sees a change, never a read, so the application records each search of a marked field as an event."),
+        g ? cards(2,
+          card("1. Search for a person", "h-100",
+            press("both buttons and compare: only the marked field leaves an event."),
+            el("div", { className: "d-flex gap-2 align-items-end" },
+              el("div", { className: "w-50" },
+                el("label", { className: "form-label small mb-0", htmlFor: "q", textContent: "Part of a name" }),
+                el("input", { id: "q", className: "form-control form-control-sm", value: memory.q === undefined ? g.text : memory.q, disabled: busy, oninput: e => { memory.q = e.target.value; } })),
+              el("div", { className: "w-50" },
+                el("label", { className: "form-label small mb-0", htmlFor: "purpose3", textContent: "Why (a fixed list of three)" }),
+                el("select", { id: "purpose3", className: "form-select form-select-sm", disabled: busy, onchange: e => { memory.purpose3 = e.target.value; } },
+                  ...g.purposes.map(p => el("option", { value: p, selected: p === (memory.purpose3 || g.purposes[0]), textContent: p.replaceAll("_", " ") }))))),
+            el("div", { className: "d-grid gap-1" }, ...g.fields.map(search)),
+            note("The database sees one shared login, not the user. So the application records the read, never with the search text or a value.")),
+          card("2. The result", "h-100",
+            !s ? quietText("Not run yet.") : s.refused ? verdict(false, s.refused) : [
+              verdict(Boolean(ev), (s.truncated ? "The first " + s.rows.length + " rows" : plural(s.rows.length, "row", "rows")) + " found in " + s.table + "." + s.column + ". " + (ev
+                ? "A read event was recorded: who, what, which record ids, how many, and why. The search text is not in it."
+                : "No event: this field is not marked, so a read of it is not recorded. The mark decides."), ev ? undefined : "info"),
+              fold(note("Rows found: " + s.rows.slice(0, 4).map(r => r.value).join(", ") + (s.rows.length > 4 ? ", …" : "") + "."),
+                ev ? el("table", { className: "table table-sm small mb-0" }, el("tbody", {}, ...[["Who", ev.actor + ", customer " + ev.tenantId], ["What", ev.action + " in " + ev.table + "." + ev.column], ["Record ids", d.records.slice(0, 8).join(", ") + (d.records.length > 8 ? ", …" : "") || "none"], ["How many", d.count], ["Why", ev.purpose.replaceAll("_", " ")]].map(([k, v]) => el("tr", {},
+                  el("th", { className: "py-0 text-nowrap", scope: "row", textContent: k }), el("td", { className: "py-0", textContent: v }))))) : null),
+            ],
+            note("An event is a line of the same trail table as the changes, so it is exported and deleted with it."))) : waiting(),
+        ranCard((memory.ran || {})[current]),
+        means("reads can be audited without keeping what was searched for. Next: what a log line can leak.", "GDPR Article 25(2), data protection by default"),
+      ];
+    },
+  },
+  // 20
+  {
+    gap: 2,
+    draw: () => {
+      const lg = memory.logged;
+      const monoLines = (rows, rowClass) => el("div", { className: "font-monospace small border rounded p-1 mb-1 bg-body-tertiary" }, ...rows.map(r => el("div", { className: rowClass || "" }, ...[].concat(r))));
+      // A line with no spaces may only break after a comma, never in the middle of a word.
+      const softBreak = v => v.split(/(?<=,)/).flatMap((p, i) => i ? [el("wbr"), p] : [p]);
+      // The fmt lines of the four types print *** in every verb: one line says so, and any other output is shown as it is.
       const logRows = text => {
         const rows = text.trim().split("\n").map(l => l.split(":  "));
         const fmtRows = rows.filter(([label]) => label.startsWith("fmt %v") || label.startsWith("personal."));
@@ -672,43 +860,86 @@ const SCENES = [
         return rows.filter(r => !masked || !fmtRows.includes(r)).map(([label, ...rest]) => [el("b", { textContent: label + ": " }), ...softBreak(rest.join(":  "))])
           .concat(masked ? [[el("b", { textContent: "fmt " }), "all verbs, four types: ***"]] : []);
       };
-      const ev = s && s.event, d = ev && ev.detail;
-      const sourceLines = ck ? ck.source.split("\n") : [];
-      const from = ck && ck.findings.length ? Math.min(...ck.findings.map(f => f.line)) : 0, to = ck && ck.findings.length ? Math.max(...ck.findings.map(f => f.line)) : 0;
       return [
-        ...head("Gap 3 · Logs", "Reads and log lines",
-          "A trigger sees a change, never a read. And a log line can carry a name or an e‑mail address in passing.",
-          articleLink("GDPR Article 25(2), data protection by default: only what is needed is processed and made available")),
-        g ? el("div", { className: "row g-2" },
-          el("div", { className: "col-4" }, card("1. Search for a person", "h-100",
-            el("p", { className: "small mb-1", textContent: "The database sees one shared login, not the user. So the application records each read that matters as an event, never with the value or the text." }),
-            el("div", { className: "d-flex gap-1 mb-1" },
-              el("input", { id: "q", className: "form-control form-control-sm w-50", value: memory.q === undefined ? g.text : memory.q, disabled: busy, ariaLabel: "Part of a name", oninput: e => { memory.q = e.target.value; } }),
-              el("select", { id: "purpose3", className: "form-select form-select-sm w-50", disabled: busy, ariaLabel: "Purpose", onchange: e => { memory.purpose3 = e.target.value; } },
-                ...g.purposes.map(p => el("option", { value: p, selected: p === (memory.purpose3 || g.purposes[0]), textContent: p.replaceAll("_", " ") })))),
-            el("div", { className: "d-grid gap-1 mb-1" }, ...g.fields.map(search)),
-            ...(s ? (s.refused ? [note(s.refused)] : [
-              el("p", { className: "small mb-1", textContent: (s.truncated ? "The first " + s.rows.length + " rows" : plural(s.rows.length, "row", "rows")) + " found" + (s.rows.length ? ": " : ".") + s.rows.slice(0, 4).map(r => r.value).join(", ") + (s.rows.length > 4 ? ", …" : "") }),
-              ...(ev ? [kv([["Who", ev.actor + ", customer " + ev.tenantId], ["What", ev.action + " in " + ev.table + "." + ev.column], ["Record ids", d.records.slice(0, 8).join(", ") + (d.records.length > 8 ? ", …" : "") || "none"], ["How many", d.count], ["Why", ev.purpose.replaceAll("_", " ")]]),
-                note("The search text is not in the event.")] : [note("No event: the field is not marked.")]),
-            ]) : []))),
-          el("div", { className: "col-4" }, card("2. Log a marked value", "h-100",
-            el("p", { className: "small mb-1", textContent: "Logs are copied to many places. A marked value prints as ***:" }),
-            monoLines([[ "slog.Info(\"contact\", \"row\", row," ], [ "  \"full_name\", row.FullName)" ]]),
-            el("div", { className: "mb-1" }, actButton("Log a marked value", async () => { memory.logged = await call("POST", "/api/gap3/log"); })),
-            lg && monoLines(logRows(lg.lines), "small"))),
-          el("div", { className: "col-4" }, card("3. The build check", "h-100",
-            el("p", { className: "small mb-1", textContent: "The image build refuses a logging or printing call whose arguments call Reveal() or Open(...)." }),
-            el("div", { className: "mb-1" }, actButton("Run the build check on an example", async () => { memory.logChecked = await call("POST", "/api/gap3/check"); })),
-            ck && [
-              monoLines(sourceLines.slice(from - 1, to).map((t, i) => (from + i) + " " + t.trim()), "small"),
-              monoLines([...ck.findings.map(f => ck.file + ":" + f.line + ": " + f.call), "LOG CHECK FAILED: " + plural(ck.findings.length, "log call", "log calls") + " call Reveal() or Open(...) in their arguments"], "small"),
-            ]))) : waiting(),
-        el("p", { className: "small mt-1 mb-0", textContent: "The check matches method names, not types. Its misses and false alarms are listed in the package comment of go/internal/logcheck." }),
-        el("p", { className: "small mb-0", textContent: "These events sit in the same trail, so they are exported and deleted with it." }),
+        ...head("Gap 3 · Logs", "A marked value in a log line",
+          "A log line is copied to many places, so a marked value must never be printed in it."),
+        cards(2,
+          card("1. Log a marked value", "h-100",
+            para("A program wrote this line while it ran. The field is marked, so it prints as ***:"),
+            monoLines([['slog.Info("contact", "row", row,'], ['  "full_name", row.FullName)']]),
+            press("the button and look for *** in every format."),
+            el("div", {}, actButton("Log a marked value", async () => { memory.logged = await call("POST", "/api/gap3/log"); }))),
+          card("2. The result", "h-100",
+            !lg ? quietText("Not run yet.") : [
+              verdict(true, "Every output format printed *** in place of the value: the JSON log, the text log, JSON encoding, and every fmt verb."),
+              fold(monoLines(logRows(lg.lines), "small")),
+            ],
+            note("The masking is in the marked types themselves (personal.Text and the others), so it does not depend on each log call."))),
+        ranCard((memory.ran || {})[current]),
+        means("an accidental log line cannot print a marked value. Only a deliberate Reveal() can, and the next scene catches that.", "GDPR Article 25(2), data protection by default"),
       ];
     },
   },
+  // 21
+  {
+    gap: 2,
+    draw: () => {
+      const ck = memory.logChecked;
+      const monoLines = rows => el("div", { className: "font-monospace small border rounded p-1 mb-1 bg-body-tertiary" }, ...rows.map(r => el("div", { textContent: r })));
+      const sourceLines = ck ? ck.source.split("\n") : [];
+      const from = ck && ck.findings.length ? Math.min(...ck.findings.map(f => f.line)) : 0, to = ck && ck.findings.length ? Math.max(...ck.findings.map(f => f.line)) : 0;
+      return [
+        ...head("Gap 3 · Logs", "The build check for log calls",
+          "The build refuses a logging or printing call whose arguments call Reveal() or Open(...), the two ways to read a marked value."),
+        cards(2,
+          card("1. Run it on an example", "h-100",
+            para("The build is the step that makes the program's packaged image. It runs this check on every Go file, and stops on a hit."),
+            press("the button and look for the six lines the check names."),
+            el("div", {}, actButton("Run the build check on an example", async () => { memory.logChecked = await call("POST", "/api/gap3/check"); })),
+            note("The example file bad.go is carried inside the program.")),
+          card("2. The result", "h-100",
+            !ck ? quietText("Not run yet.") : [
+              verdict(true, "The check found " + plural(ck.findings.length, "bad log call", "bad log calls") + " in the example, so the build would stop."),
+              fold(monoLines(sourceLines.slice(from - 1, to).map((t, i) => (from + i) + " " + t.trim())),
+                monoLines([...ck.findings.map(f => ck.file + ":" + f.line + ": " + f.call), "LOG CHECK FAILED: " + plural(ck.findings.length, "log call", "log calls") + " call Reveal() or Open(...) in their arguments"])),
+            ],
+            note("The check matches method names, not types. Its misses and false alarms are listed in the package comment of go/internal/logcheck."))),
+        ranCard((memory.ran || {})[current]),
+        means("this is a check that really runs in the build: a line that prints a value in the clear does not reach a release unnoticed. Proof on a terminal: make log-check.", "GDPR Article 25(2), data protection by default"),
+      ];
+    },
+  },
+  // 22
+  {
+    gap: 3,
+    load: async () => { memory.retention = await call("GET", "/api/retention"); },
+    draw: () => {
+      const r = memory.retention;
+      const td = (v, cls) => el("td", { className: cls || "", textContent: v });
+      return [
+        ...head("Gap 4 · Deletion in time", "A period on the record, not on the field",
+          "Personal data is kept no longer than needed, and removing it in time needs a rule the system can act on."),
+        r ? cards(2,
+          card("The idea", "h-100",
+            el("ol", { className: "ps-3 mb-0 d-flex flex-column gap-1" },
+              el("li", { textContent: "The period belongs to the record, not to each field: a start event (such as a work order closing), how long to keep it, and one ending." }),
+              el("li", { textContent: "The ending is delete (the row goes) or strip (every personal field is emptied and the rest stays)." }),
+              el("li", { textContent: "The law and the customer agreement set the period, not a developer. Every period here is invented." })),
+            fold(para("A period written on each field cannot be acted on: a row would empty bit by bit."),
+              para("A row whose start event is empty is never touched: its clock has not started."))),
+          card("The rules as stored", "h-100",
+            table(["Table", "Starts at", "Period (invented)", "Then"], r.rules.map(x =>
+              el("tr", {}, td(x.table, "text-nowrap small py-0"), td(x.startColumn, "text-nowrap small py-0"), td(x.period, "text-nowrap small py-0"), td(x.ending, "text-nowrap small py-0")))),
+            el("p", { className: "mb-0" }, el("b", { textContent: "No decision yet: " }), r.noDecision.length ? r.noDecision.join(", ") + " has marked fields and no rule. The job reports it and touches nothing." : "none, every table with marked fields has a rule."),
+            note("Only the owner role of the rule table can change a rule, in a migration, never the running application."),
+            fold(...r.keptElsewhere.map(k => note(k.table + " has no rule here: " + k.how + ".")),
+              note("A rule is refused when its table or start column does not exist, when the table has no marked field for the person the record is about, or when another job keeps its period."),
+              note("A strip keeps the record's pointers to other records: a contact person still pointed at by a stripped work order stays held back until the team decides what releases it.")))) : waiting(),
+        means("a rule on the record lets a job act on it. The next scene runs that job.", "GDPR Article 5(1)(e), storage limitation"),
+      ];
+    },
+  },
+  // 23
   {
     gap: 3,
     load: async () => { memory.retention = await call("GET", "/api/retention"); },
@@ -720,83 +951,67 @@ const SCENES = [
       const sample = run && run.tables.find(t => t.sample);
       const changed = sample ? Object.keys(sample.sample.before).filter(k => JSON.stringify(sample.sample.before[k]) !== JSON.stringify(sample.sample.after[k])) : [];
       const unchanged = sample ? Object.keys(sample.sample.before).filter(k => !changed.includes(k)) : [];
-      const noDecision = r && el("p", { className: "mb-0" }, el("b", { textContent: "No decision yet: " }), r.noDecision.length ? r.noDecision.join(", ") + ": marked fields and no rule. The job reports it and touches nothing." : "none, every table with marked fields has a rule.");
       const td = (v, cls) => el("td", { className: cls || "", textContent: v });
+      const total = k => run ? run.tables.reduce((s, t) => s + t[k], 0) : 0;
+      const nothing = run && !run.error && run.tables.every(t => t.deleted + t.stripped === 0);
       return [
-        ...head("Gap 4 · Deletion in time", "A period on the record, not on the field",
-          "Personal data is kept no longer than needed. Removing data in time needs a rule the system can act on.", articleLink("GDPR Article 5(1)(e), storage limitation")),
-        r ? el("div", { className: "row g-4" },
-          el("div", { className: "col-7" }, el("div", { className: "d-flex flex-column gap-3" },
-            card("The idea", "",
-              el("ol", { className: "ps-3 mb-0 d-flex flex-column gap-1" },
-                el("li", { textContent: "Removing data in time needs a rule the system can act on." }),
-                el("li", { textContent: "The period belongs to the record, not to each field: a start event, how long to keep it, one ending: delete or strip." }),
-                el("li", { textContent: "The law and the customer agreement set the period, not a developer. Every period here is invented." })),
-              fold(
-                el("p", { className: "mb-0", textContent: "When data is no longer needed, something has to remove it, and that needs a rule the system can act on." }),
-                el("p", { className: "mb-0", textContent: "A period written on each field cannot be acted on: a row would empty bit by bit." }),
-                el("p", { className: "mb-0", textContent: "So the period belongs to the record: the event that starts the clock (a work order is closed, a relation ends), how long to keep it after that, and one ending. Delete the row, or strip it: empty every personal field in one step and keep the rest." }),
-                el("p", { className: "mb-0", textContent: "The law and the customer agreement set the period, not a developer. Every period in this demo is invented." }))),
-            card("The rules as stored", "",
-              table(["Table", "Starts at", "Period (invented)", "Then"], r.rules.map(x =>
-                el("tr", {}, td(x.table, "text-nowrap"), td(x.startColumn, "text-nowrap"), td(x.period, "text-nowrap"), td(x.ending, "text-nowrap")))),
-              r.noDecision.length ? noDecision : null,
-              fold(
-                r.noDecision.length ? null : noDecision,
-                ...r.keptElsewhere.map(k => note(k.table + " has no rule here: " + k.how + ".")),
-                note("A rule is refused when its table or start column does not exist, when the table has no marked field for the person the record is about, or when another job keeps its period. A row whose start event is empty is never touched: its clock has not started."),
-                note("A rule is a decision of the team, changed by a migration, not by the running application."),
-                note("A strip keeps the record's pointers to other records: a contact person still pointed at by a stripped work order stays held back until the team decides what releases it."))))),
-          el("div", { className: "col-5" }, card("The deletion job", "h-100",
+        ...head("Gap 4 · Deletion in time", "The deletion job",
+          "The job applies each rule: it finds the records past their period and deletes them or strips them."),
+        r ? cards(2,
+          card("1. Run the job", "h-100",
+            para("The job asks the marks which fields to empty. It names none."),
+            press("the button and look for deleted, stripped and held back."),
             el("div", { className: "d-flex flex-wrap gap-2 align-items-center" },
-              el("select", { id: "asOf", className: "form-select w-auto", disabled: busy, ariaLabel: "As of", onchange: e => { memory.asOfYears = e.target.value; render(); } },
+              el("select", { id: "asOf", className: "form-select form-select-sm w-auto", disabled: busy, ariaLabel: "As of", onchange: e => { memory.asOfYears = e.target.value; render(); } },
                 ...choices.map(([n, text]) => el("option", { value: n, selected: n === years, textContent: text }))),
               actButton("Run the deletion job", async () => {
                 const y = Number(memory.asOfYears || 0);
                 memory.retained = await call("POST", "/api/retention/run" + (y ? "?asOf=" + asOfDate(y) : ""));
               })),
-            note("The button changes the made-up rows for real. The job asks the marks which fields to empty; it names none."),
-            ...(!run ? [quietText("Not run yet.")] : [
-              table(["Table", "Past period", "Deleted", "Stripped", "Held back"], run.tables.map(t => el("tr", {},
-                td(t.table, "text-nowrap"), td(t.due), td(t.deleted), td(t.stripped), td(t.heldBack)))),
-              ...run.tables.filter(t => t.heldBack > 0).map(t => note(plural(t.heldBack, "row", "rows") + " of " + t.table + " held back: still pointed at through " + t.heldBy.join(", ") + ".")),
-              run.error ? note("The run stopped: " + run.error + ". The tables listed are finished; the failed table is unchanged. Run again to finish.") : run.tables.every(t => t.deleted + t.stripped === 0) ? note("Nothing was changed.") : null,
-              run.tables.some(t => t.alreadyEmpty > 0) || sample ? fold(
-                run.tables.some(t => t.alreadyEmpty > 0) ? note("Already empty (stripped before, or never held one), so not touched: " + run.tables.filter(t => t.alreadyEmpty > 0).map(t => t.table + " " + t.alreadyEmpty).join(", ") + ".") : null,
+            note("The button changes the made-up rows for real. “One year from now” moves the job's clock ahead, so more rows fall due.")),
+          card("2. The result", "h-100",
+            !run ? quietText("Not run yet.") : [
+              verdict(!run.error, run.error ? "The run stopped: " + run.error + ". The tables listed are finished; the failed table is unchanged. Run again to finish."
+                : nothing ? "Nothing was changed. Every record past its period was already removed or emptied by an earlier run" + (run.tables.some(t => t.alreadyEmpty > 0) ? " (" + run.tables.map(t => t.alreadyEmpty).reduce((a, b) => a + b, 0) + " already empty)." : ".")
+                : plural(total("deleted"), "row", "rows") + " deleted, " + plural(total("stripped"), "row", "rows") + " stripped (personal fields emptied, the rest kept), " + total("heldBack") + " held back."),
+              ...run.tables.filter(t => t.heldBack > 0).map(t => note(plural(t.heldBack, "row", "rows") + " of " + t.table + " held back: another record still points at it, through " + t.heldBy.join(", ") + ".")),
+              fold(table(["Table", "Past period", "Deleted", "Stripped", "Held back"], run.tables.map(t => el("tr", {},
+                  td(t.table, "text-nowrap"), td(t.due), td(t.deleted), td(t.stripped), td(t.heldBack)))),
                 ...(sample ? [
                   el("p", { className: "fw-bold mb-0", textContent: "One stripped record: " + sample.table + ", row " + sample.sample.rowId }),
                   table(["Field", "Before", "After"], changed.map(k => el("tr", {},
                     td(k, "text-nowrap"), td(sample.sample.before[k], "text-nowrap"), td(sample.sample.after[k], "text-nowrap")))),
                   note("Unchanged: " + unchanged.join(", ") + ". A marked field shows only whether it holds a value."),
-                ] : [])) : null,
-            ])))) : waiting(),
+                ] : [])),
+            ])) : waiting(),
+        ranCard((memory.ran || {})[current]),
+        means("personal data leaves on time by rule, while the rest of the record stays for statistics. Every period is invented; the real ones are for the team and the customer to decide.", "GDPR Article 5(1)(e), storage limitation"),
       ];
     },
   },
+  // 24
   {
     closing: true,
     draw: () => [
       ...head("Where things stand", "Where each gap stands, and what a mark cannot do",
-        "Each gap, in the words of what this demo does about it."),
-      el("div", { className: "row g-3 mb-2" },
-        el("div", { className: "col-7" }, card("The five gaps", "h-100",
+        "Each gap, in the words of what this demo does about it and what it leaves to the team."),
+      cards(2,
+        card("The five gaps", "h-100",
           el("ol", { className: "list-unstyled mb-0" }, ...[
-            ["Shown.", "The columns that hold who acted are listed, converted to user ids and enforced, all from the marks."],
-            ["One level on one kind shown.", "Two more levels are named. Which level fits which data is the team's decision."],
-            ["A thin slice shown:", "masked values, recorded reads and one check on log calls. Only named: one rule for all products."],
-            ["A thin slice shown:", "one deletion job and one archive with a period. Every period is invented: the real ones are not decided."],
-            ["Shown in part:", "the one list of marked fields, the recorded decisions (rules and gap fixes, kept as migrations) and the trails. Only named: one rule for all products."],
-          ].map(([lead, rest], i) => el("li", { className: "mb-2" },
-            el("b", { textContent: (i + 1) + ". " + GAPS[i].name + ": " }), lead + " " + rest))))),
-        el("div", { className: "col-5" }, card("What a mark does not do", "h-100",
-          el("ul", { className: "ps-3 mb-0" },
-            el("li", { className: "mb-2", textContent: "It does not see values inside JSON or free text." }),
-            el("li", { className: "mb-2", textContent: "It does not prove that the mark is right. A person decides. The check only demands that a decision exists." }),
-            el("li", { className: "mb-2", textContent: "It does not reach logs, exports or backups by itself. Software has to read it." }),
-            el("li", { className: "mb-2", textContent: "Rows that already exist need a conversion job." }),
-            el("li", { textContent: "It is a type in one database. Another store needs its own way." }))))),
-      el("p", { className: "fw-semibold mb-1", textContent: "Article 25(1) asks for protection built in when the system is designed. A mark is one way to make that a habit: one decision per field, made when the field is created." }),
-      article25(),
+            "The columns that hold who acted are listed, converted to user ids and guarded by a rule, all from the marks.",
+            "One level on one kind: encryption of an identity number. Two more levels are named. Which level fits which data is the team's decision.",
+            "Recorded reads, masked values in logs and a build check on log calls. How a team applies one logging rule across all its products is not shown.",
+            "One deletion job and one archive with a keep period. Every period is invented: the real ones are not decided.",
+            "One list of the marked fields and a check on new columns; the decisions stay in migrations (numbered files of database changes). The check runs by hand here (make check).",
+          ].map((rest, i) => el("li", { className: "mb-1 small" }, el("b", { textContent: (i + 1) + ". " + GAPS[i].name + ": " }), rest)))),
+        card("What a mark does not do", "h-100",
+          el("ul", { className: "ps-3 mb-0 small" },
+            el("li", { className: "mb-1", textContent: "It does not see values inside JSON or free text." }),
+            el("li", { className: "mb-1", textContent: "It does not prove that the mark is right. A person decides. The check only demands that a decision exists." }),
+            el("li", { className: "mb-1", textContent: "It does not reach logs, exports or backups by itself. Software has to read it." }),
+            el("li", { className: "mb-1", textContent: "Rows that already exist need a conversion job." }),
+            el("li", { textContent: "It is a type in one database. Another store needs its own way." })))),
+      means("start by marking each column when it is created. Rules, jobs and checks can then follow the marks. The README lists every command that proves a scene.", "GDPR Article 25(1), data protection by design"),
     ],
   },
 ];
@@ -805,9 +1020,9 @@ function render() {
   const scene = SCENES[current];
   const shown = g => Boolean(g.fix ? state && state.applied.includes(g.fix) : g.seen && g.seen());
   document.getElementById("strip").replaceChildren(...(scene.closing ? [] : GAPS).map((g, i) => el("li", {}, el("span", {
-    className: "badge rounded-pill fw-normal " + ([].concat(scene.gap).includes(i) ? "text-bg-primary" : shown(g) ? (g.label ? "bg-info-subtle text-info-emphasis" : "bg-success-subtle text-success-emphasis") : "bg-body-secondary text-body-secondary"),
-    textContent: (i + 1) + ". " + g.name + (shown(g) ? (g.label ? " · " + g.label : " ✓ shown") : "") }))));
-  document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean), ...[ranCard((memory.ran || {})[current])].filter(Boolean));
+    className: "badge rounded-pill fw-normal " + ([].concat(scene.gap).includes(i) ? "text-bg-primary" : shown(g) ? "bg-success-subtle text-success-emphasis" : "bg-body-secondary text-body-secondary"),
+    textContent: (i + 1) + ". " + g.name + (shown(g) ? " ✓ shown" : "") }))));
+  document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean));
   document.getElementById("slide").textContent = "Scene " + (current + 1) + " of " + SCENES.length;
   document.getElementById("back").disabled = busy || current === 0;
   document.getElementById("next").disabled = !canGoOn();

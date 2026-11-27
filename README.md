@@ -19,21 +19,21 @@ Then open http://127.0.0.1:55480. The page answers on this computer only. Use th
 
 ## What you will see
 
-The page has 17 scenes. The last column says which buttons change data; `make demo` puts the data back.
+The page has 24 scenes. Each scene gives what to press and look for, the result in plain words, a "What just ran" card for the buttons, and what the result means. The last column says which buttons change data; `make demo` puts the data back.
 
-The database can be marked first. Code that writes its own SQL keeps working with plain strings (`make go-demo`, step 2). Code that checks its classes against the database at start-up needs one `@Column(columnDefinition = "personal_text")` per marked field in the same release, and the field may stay a String (`make kotlin-demo`, steps b and b2). A length limit on the old type stays with a rule on the column, and a rule on a type needs its conversion first.
+The database can be marked first. Code that writes its own SQL keeps working with plain strings (`make go-demo`, step 2). Code that checks its classes against the database at start-up needs one `@Column(columnDefinition = "personal_text")` per marked field in the same release, and the field may stay a String (`make kotlin-demo`, steps b and b2). A length limit on the old type stays with a rule on the column, and a rule on a type needs its conversion first: validating a rule on a type makes writes wait on every table that uses the type, while a rule on a column validates with writes going on.
 
 | Scenes | Show | Buttons |
 |---|---|---|
-| 1 and 2 | The idea: a table with no marks | none |
-| 3 to 5 | The mark in three steps: the marking types, the same table with marks, and what the code needs when the database is marked first | **Try plain Go code on a marked field** (scene 5) runs in a transaction that is rolled back |
-| 6 to 8 | One list of marked fields and the definition of its view, the check on a new column, marking a table that holds rows | the check and the marking run on made-up changes and are rolled back or removed again |
-| 9 and 10 | Gap 1, who did it: e-mails in who-did-it columns become user ids | **Convert the e-mails to ids** changes data |
-| 11 and 12 | Gap 2, contact data of other people: one level on one kind (an encrypted identity number) | **Record the decision and encrypt** changes data; **Reveal one value** writes an audit line |
-| 13 and 14 | The trail of changes and its archive | **Change a contact person**, **Run the daily export** and **A customer leaves** change data |
-| 15 | Gap 3, logs: recorded reads, masked values, a build check on log calls | **Search** writes an event |
-| 16 | Gap 4, deletion in time: a period on the record | **Run the deletion job** deletes and strips rows |
-| 17 | Where each gap stands, and what a mark cannot do | none |
+| 1 and 2 | The idea, the five gaps, and a table with no marks | none |
+| 3 to 7 | The mark in five steps: the marking types, the same table with marks, what Go code needs, what Kotlin code needs, the caveats | **Try plain Go code on a marked field** (scene 5) runs in a transaction that is rolled back |
+| 8 to 10 | One list of marked fields, the check on a new column, marking a table that holds rows | the check and the marking run on made-up changes and are rolled back or removed again |
+| 11 to 13 | Gap 1, who did it: e-mails in who-did-it columns become user ids, and the rule refuses a new e-mail | **Convert the e-mails to ids** (scene 12) changes data |
+| 14 to 16 | Gap 2, contact data of other people: three levels, then one level on one kind (an encrypted identity number) and its use | **Record the decision and encrypt** (scene 15) changes data; **Reveal one value** (scene 16) writes an audit line |
+| 17 and 18 | The trail of changes and its archive | **Change a contact person**, **Run the daily export** and **A customer leaves** change data |
+| 19 to 21 | Gap 3, logs: a recorded read, a marked value in a log line, the build check on log calls | **Search** (scene 19) writes an event |
+| 22 and 23 | Gap 4, deletion in time: a period on the record, and the job | **Run the deletion job** (scene 23) deletes and strips rows |
+| 24 | Where each gap stands, and what a mark cannot do | none |
 
 ## Commands
 
@@ -86,7 +86,7 @@ Run `make demo` to put the mark back.
 
 - A mark does not see values inside JSON or free text, does not prove that it is right (a person decides; the check only demands a decision), and does not reach logs, exports or backups by itself: software has to read it.
 - Rows that already exist need a conversion job. A mark is a type in one database: another store needs its own way.
-- Gap 2 shows one level on one kind; which level fits which data is the team's decision. Gaps 3 and 4 are thin slices, and "one rule for all products" for logs and for what was decided is only named.
+- Gap 2 shows one level on one kind; which level fits which data is the team's decision. Gaps 3 and 4 show one slice each; how one logging rule and one decision rule apply across all products is not shown.
 - The data, the user store and the key service are invented stand-ins. Every period of deletion in time is invented: the real ones are not decided.
 - The page has no sign-in, can reveal stored values, and is published on 127.0.0.1 only. Do not expose it.
 - The Kotlin demo covers marks and the gap 1 rule only.
@@ -117,7 +117,7 @@ Steps 5 to 7 are optional and work in any order. To show the page, tell the user
 | `db/gap-fixes/` | schema changes applied by the gap jobs |
 | `db/check/` | the column check and its list of exceptions |
 | `db/demo/` | the change used to try the check |
-| `go/cmd/web/` | the page (17 scenes) and its server |
+| `go/cmd/web/` | the page (24 scenes) and its server |
 | `go/cmd/demo/` | the command-line demo and the jobs |
 | `go/cmd/userstore/` | stand-in for the user store |
 | `go/cmd/logcheck/`, `go/internal/logcheck/` | the build check for log calls |
