@@ -143,6 +143,30 @@ const article32 = () => el("p", { className: "small text-body-secondary mb-2" },
 const article51c = () => el("p", { className: "small text-body-secondary mb-2" },
   el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 5(1)(c), data minimisation" }));
 
+const articleLink = text => el("p", { className: "small text-body-secondary mb-2" },
+  el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: text }));
+
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+const showValue = v => v === undefined ? "–" : typeof v === "string" ? v : JSON.stringify(v);
+
+// A trail line says which fields changed. A field with a mark is named and has no value; any other field shows old and new.
+const fieldLines = detail => Object.entries((detail && detail.fields) || {}).map(([name, v]) => v.personal
+  ? name + ": changed, no value kept"
+  : name + ": " + ("old" in v ? showValue(v.old) : "–") + " → " + ("new" in v ? showValue(v.new) : "–"));
+
+const timeOf = at => new Date(at).toLocaleTimeString("en-GB");
+
+const lineTable = l => el("table", { className: "table table-sm small mb-0" }, el("tbody", {},
+  ...[["Who", l.actor], ["When", timeOf(l.at)], ["Table", l.table + ", row " + l.rowId + ", customer " + l.tenantId], ["Action", l.action]].map(([k, v]) => el("tr", {},
+    el("th", { className: "py-0 text-nowrap", scope: "row", textContent: k }), el("td", { className: "py-0", textContent: v }))),
+  el("tr", {}, el("th", { className: "py-0 text-nowrap", scope: "row", textContent: "Fields" }),
+    el("td", { className: "py-0" }, ...fieldLines(l.detail).map(t => el("div", { textContent: t }))))));
+
+const path = p => el("span", { className: "text-nowrap", textContent: p });
+
+const shortSum = s => s.slice(0, 12) + "…";
+
 // A value may only break after its @, never in the middle of a word.
 const breakable = v => v.includes("@") ? [v.slice(0, v.indexOf("@") + 1), el("wbr"), v.slice(v.indexOf("@") + 1)] : [v];
 
@@ -316,7 +340,7 @@ const SCENES = [
               el("td", { className: "py-0 small text-break", textContent: c.table + "." + c.column }),
               ...[c.ids, c.unknown, c.stayed].map(v => el("td", { className: "py-0 small", textContent: v })))))
               : [note(rep ? "Already done. Nothing was changed." : "The job has run. A second run changes nothing."), counts()],
-            rep && !rep.alreadyDone && note("Ids: now the user's id. Unknown: no user of that tenant (a company that uses the app) has that e-mail, for example a person who has left. An e-mail that belongs to two users is never made unknown: the job stops instead."),
+            rep && !rep.alreadyDone && note("Ids: now the user's id. Unknown: no user of that tenant (a company that uses the app) has that e-mail, for example a person who has left. An e\u{2011}mail that belongs to two users is never made unknown: the job stops instead."),
             ran && note("Rule: no value with an @. The database tested every stored value against it and none holds an @. The rule stands in for \"no e-mail\": an id that holds an @ would be refused, and a name would pass."),
             note("When a screen needs the e-mail, it asks the user store."))),
           el("div", { className: "col-7" },
@@ -423,6 +447,98 @@ const SCENES = [
       ];
     },
   },
+  {
+    gap: [0, 3],
+    load: async () => { memory.trail = await call("GET", "/api/trail"); },
+    draw: () => {
+      const t = memory.trail, done = memory.changed;
+      const copy = t && (done ? done.copy : t.copy);
+      const line = t && (done ? done.line : t.last);
+      const copied = copy ? copy.marked.filter(f => copy.old[f] !== null || copy.new[f] !== null) : [];
+      return [
+        ...head("Gaps 1 and 4 · Who did it, Deletion in time", "A trail of changes can copy personal data",
+          "Many systems record every change with a trigger, a small routine inside the database that runs on each change. A simple one copies the old and the new row.",
+          articleLink("GDPR Article 5(1)(c), data minimisation, and 5(1)(e), storage limitation")),
+        t ? el("div", { className: "row g-2" },
+          el("div", { className: "col-4" }, card("What a copy-everything trigger would store", "h-100",
+            quietText("Made now from one real change, rolled back. Never stored."),
+            table(["Field", "Copied value"], copied.map(f => el("tr", {},
+              el("td", { className: "py-0 small", textContent: f }),
+              el("td", { className: "py-0 small" }, ...breakable(copy.old[f] === copy.new[f] ? showValue(copy.old[f]) : showValue(copy.old[f]) + " → " + showValue(copy.new[f])))))),
+            note("The copy holds " + plural(copied.length, "personal value", "personal values") + ", and it outlives the row."))),
+          el("div", { className: "col-4" }, card("What a trail needs", "h-100",
+            el("ol", { className: "small ps-3 mb-0" },
+              el("li", { textContent: "The copy is a second copy of every personal value." }),
+              el("li", { textContent: "A trail can still be needed: other rules and customer agreements can require one. The law allows a trail for a stated purpose and period (the article above is a pointer, not legal advice)." }),
+              el("li", { textContent: "It needs who (an id), when, which record and which fields changed. A personal value only where a rule requires it." }),
+              el("li", { textContent: "What a given trail must keep is decided by the rules and agreements that apply, not by the developer. Here a line holds user ids, record ids, field names and the values of fields marked as not personal: no name, phone number, address or identity number." })))),
+          el("div", { className: "col-4" }, card("A real change", "h-100",
+            el("div", { className: "mb-2" }, actButton("Change a contact person", async () => { memory.changed = await call("POST", "/api/trail/change"); })),
+            line ? [quietText(done ? "The line the trigger wrote:" : "Newest line of the trail:"), lineTable(line)] : quietText("The trail has no line yet."),
+            note("The trigger decides by reading the field's type. It names no field.")))) : waiting(),
+      ];
+    },
+  },
+  {
+    gap: 3,
+    load: async () => { memory.archive = await call("GET", "/api/archive"); },
+    draw: () => {
+      const a = memory.archive, run = memory.exported, left = memory.left;
+      const customers = a ? [...new Set(a.files.map(f => f.tenant))] : [];
+      const head4 = run && run.head ? run.head.slice(1, 3).map(r => ({ id: r[0], actor: r[3], action: r[4], table: r[5], row: r[7], fields: r[9] ? fieldLines(JSON.parse(r[9])).join("; ") : "–" })) : [];
+      // The choice stays in the list after its folder is gone, so a second press answers that there is no folder.
+      const options = [...new Set([...customers, ...(memory.tenant ? [Number(memory.tenant)] : [])])].sort((x, y) => x - y);
+      return [
+        ...head("Gap 4 · Deletion in time", "A keep period set on the archive",
+          "The trail grows in the database. Moving it to cheaper storage does not end the duty to delete: it is the same data in a new place.",
+          articleLink("GDPR Article 5(1)(e), storage limitation")),
+        a ? el("div", { className: "row g-2" },
+          el("div", { className: "col-5" }, card("The rules of the archive", "h-100",
+            el("ol", { className: "small ps-3 mb-1" },
+              el("li", { textContent: "New lines go to a new file for each customer and month (months are UTC). A file is never rewritten." }),
+              el("li", { textContent: "The job reads the file back and compares the count and a checksum (a short code made from the content). Only then the export is recorded." }),
+              el("li", { textContent: "The database refuses to delete a line with no recorded export, and only the role that owns the table can record one. The job deletes a line that is exported and older than the keep period." }),
+              el("li", { textContent: "The files hold user ids, record ids, field names and the values of fields marked as not personal: no name, phone number, address or identity number. So a person's contact data never has to be searched for in old files." })),
+            note("The button keeps 0 days so the deletion shows at once. The period counts from the line's own time, and a line goes only if it is also exported. The default is " + a.keepDays + " days, an invented number for the team and the customer to decide."),
+            note("A real archive is a bucket (a folder at a cloud storage service) with a lifecycle rule (a rule on the bucket that deletes files after a set time). The role that runs the export could record a false one: a real system gives the export its own role and keeps the archive where the application cannot write."),
+            note("The trail names users by id, so it is kept for a period, not forever."))),
+          el("div", { className: "col-7" },
+            card("1. Run the daily export", "mb-2",
+              el("p", { className: "small mb-1" }, "Now: " + plural(a.lines, "line", "lines") + " in the database, " + a.exports + (a.exports === 1 ? " export" : " exports") + " recorded, in the archive: ",
+                ...(a.files.length ? a.files.flatMap((f, i) => [i ? ", " : "", path(f.tenant + "/" + f.month + "/" + f.name)]) : ["no file"]), "."),
+              el("div", { className: "mb-1" }, actButton("Run the daily export", async () => {
+                memory.exported = await call("POST", "/api/archive/export?keepDays=0");
+                memory.left = null;
+                memory.archive = await call("GET", "/api/archive");
+              })),
+              run && (run.refused ? note(run.refused) : run.busy ? note("Another export is running: this run did nothing.") : [
+                run.files.length ? el("div", { className: "small mb-1" }, "Written and confirmed (same count and checksum when read back):",
+                  ...run.files.map(f => el("div", {}, path(f.file), ", " + plural(f.lines, "line", "lines") + ", checksum " + shortSum(f.checksum)))) : note("No line was waiting: no file was written."),
+                note("Deleted from the database: " + run.deleted + ". Remaining: " + run.remaining + "."),
+                head4.length ? table(["Id", "Who", "Action", "Table", "Row", "Fields"], head4.map(r => el("tr", {},
+                  ...[r.id, r.actor, r.action, r.table, r.row, r.fields].map(v => el("td", { className: "py-0 small", textContent: v })))), "mb-0") : null,
+              ])),
+            card("2. A customer leaves", "",
+              el("div", { className: "d-flex gap-2 align-items-center mb-1" },
+                el("select", { id: "leaveTenant", className: "form-select form-select-sm w-auto", disabled: busy || !options.length,
+                  onchange: e => { memory.tenant = e.target.value; } },
+                  ...options.map(c => el("option", { value: c, selected: String(c) === String(memory.tenant || customers[0]), textContent: "Customer " + c }))),
+                actButton("A customer leaves: delete their folder", async () => {
+                  memory.tenant = memory.tenant || customers[0];
+                  memory.left = await call("POST", "/api/archive/leave?tenant=" + memory.tenant);
+                  memory.archive = await call("GET", "/api/archive");
+                }, !options.length)),
+              note("This removes the files only. The customer's rows in the database are a separate step."),
+              left && (left.refused ? note(left.refused) : [
+                table(["File", "Before", "After"], left.before.map(f => {
+                  const now = left.after.find(x => x.tenant === f.tenant && x.name === f.name);
+                  return el("tr", {}, ...[path(f.tenant + "/" + f.month + "/" + f.name), shortSum(f.checksum), now ? shortSum(now.checksum) + " same" : "deleted"].map(v => el("td", { className: "py-0 small" }, v)));
+                }), "mb-0"),
+                note("The files of the other customers have the same checksums."),
+              ])))) : waiting(),
+      ];
+    },
+  },
 ];
 
 function render() {
@@ -430,7 +546,7 @@ function render() {
   const shown = g => Boolean(g.fix && state && state.applied.includes(g.fix));
   const done = g => g.label ? "alert-info" : "alert-success";
   document.getElementById("strip").replaceChildren(...GAPS.map((g, i) => el("li", { className: "col" }, el("div", {
-    className: "alert " + (shown(g) ? done(g) : "alert-secondary") + " small h-100 mb-0 py-1 px-2" + (scene.gap === i ? " border-3 border-primary" : "") },
+    className: "alert " + (shown(g) ? done(g) : "alert-secondary") + " small h-100 mb-0 py-1 px-2" + ([].concat(scene.gap).includes(i) ? " border-3 border-primary" : "") },
     el("b", { textContent: (i + 1) + ". " + g.name + (shown(g) ? (g.label ? " · " + g.label : " ✓ shown") : "") })))));
   document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean));
   document.getElementById("slide").textContent = "Scene " + (current + 1) + " of " + SCENES.length;

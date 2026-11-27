@@ -41,6 +41,7 @@ type app struct {
 	migURL, dbDir string
 	storeURL      string
 	keyPath       string
+	archiveDir    string
 	// Jobs run one at a time: a second click waits for the first and then runs too.
 	mu sync.Mutex
 }
@@ -66,7 +67,7 @@ func main() {
 		return v
 	}
 	dbURL, migURL, dbDir, storeURL := get("DATABASE_URL"), get("MIGRATOR_URL"), get("DB_DIR"), get("USER_STORE_URL")
-	keyPath := get("KEY_FILE")
+	keyPath, archiveDir := get("KEY_FILE"), get("ARCHIVE_DIR")
 	if len(missing) > 0 {
 		log.Fatalf("set these environment variables: %s", strings.Join(missing, ", "))
 	}
@@ -74,7 +75,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("database pool: %v", err)
 	}
-	a := &app{pool: pool, migURL: migURL, dbDir: dbDir, storeURL: storeURL, keyPath: keyPath}
+	a := &app{pool: pool, migURL: migURL, dbDir: dbDir, storeURL: storeURL, keyPath: keyPath, archiveDir: archiveDir}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(http.ResponseWriter, *http.Request) {})
@@ -95,6 +96,17 @@ func main() {
 	mux.HandleFunc("GET /api/gap2", a.asJSON(a.gap2))
 	mux.HandleFunc("POST /api/gap2/encrypt", a.asJSON(a.encrypt))
 	mux.HandleFunc("POST /api/gap2/try-readable", a.asJSON(a.tryReadable))
+	mux.HandleFunc("GET /api/trail", a.asJSON(a.trail))
+	mux.HandleFunc("POST /api/trail/change", a.asJSON(a.trailChange))
+	mux.HandleFunc("GET /api/archive", a.asJSON(a.archive))
+	mux.HandleFunc("POST /api/archive/export", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		a.asJSON(func(ctx context.Context) (any, error) { return a.export(ctx, q) })(w, r)
+	})
+	mux.HandleFunc("POST /api/archive/leave", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		a.asJSON(func(ctx context.Context) (any, error) { return a.leave(q) })(w, r)
+	})
 	mux.HandleFunc("POST /api/gap2/reveal", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		a.asJSON(func(ctx context.Context) (any, error) { return a.reveal(ctx, q) })(w, r)
@@ -273,6 +285,49 @@ func (a *app) reveal(ctx context.Context, q url.Values) (any, error) {
 		return nil, err
 	}
 	res, err := actions.Reveal(ctx, a.pool, key, q.Get("table"), q.Get("column"), row, q.Get("purpose"))
+	if errors.Is(err, actions.ErrRefused) {
+		return map[string]string{"refused": err.Error()}, nil
+	}
+	return res, err
+}
+
+// trail answers what the trail page reads: what a copy-everything trigger would store for one change (built in
+// memory from a SELECT, nothing is written) and the newest line of the real trail.
+func (a *app) trail(ctx context.Context) (any, error) {
+	cp, err := actions.TrailIllustration(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	last, err := actions.TrailLastLine(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"copy": cp, "last": last}, nil
+}
+
+func (a *app) trailChange(ctx context.Context) (any, error) {
+	return actions.ChangeContact(ctx, a.pool)
+}
+
+func (a *app) archive(ctx context.Context) (any, error) {
+	return actions.ReadArchive(ctx, a.pool, a.archiveDir)
+}
+
+// export answers a bad keepDays as 200 with a "refused" text, like reveal.
+func (a *app) export(ctx context.Context, q url.Values) (any, error) {
+	days, err := strconv.Atoi(q.Get("keepDays"))
+	if err != nil || days < 0 {
+		return map[string]string{"refused": "keepDays must be a number of days, zero or more"}, nil
+	}
+	return actions.ExportTrail(ctx, a.migURL, a.archiveDir, days)
+}
+
+func (a *app) leave(q url.Values) (any, error) {
+	tenant, err := strconv.ParseInt(q.Get("tenant"), 10, 64)
+	if err != nil {
+		return map[string]string{"refused": "the customer must be a number"}, nil
+	}
+	res, err := actions.LeaveArchive(a.archiveDir, tenant)
 	if errors.Is(err, actions.ErrRefused) {
 		return map[string]string{"refused": err.Error()}, nil
 	}

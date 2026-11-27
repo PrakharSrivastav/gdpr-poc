@@ -227,6 +227,9 @@ func convertColumn(ctx context.Context, conn *pgx.Conn, storeURL string, c Actor
 		return cr, err
 	}
 	defer tx.Rollback(ctx)
+	if err := setActor(ctx, tx, actorGap1); err != nil {
+		return cr, err
+	}
 	for tenant, emails := range byTenant {
 		for _, email := range emails {
 			value, n := idsOf[tenant][email], &cr.Ids

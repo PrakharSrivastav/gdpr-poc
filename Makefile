@@ -1,4 +1,4 @@
-.PHONY: demo up provision migrate check check-timing demo-unmarked go-demo gap1 gap2 kotlin-demo down
+.PHONY: demo up provision migrate check check-timing demo-unmarked go-demo gap1 gap2 audit-export audit-leave kotlin-demo down
 
 up:
 	docker compose up -d --wait --build
@@ -33,6 +33,13 @@ gap1:
 
 gap2:
 	docker compose run --rm go-demo gap2
+
+# KEEP_DAYS is the keep period in days, counted from the line's own time; empty means the invented default of the job. TENANT is the customer who leaves.
+audit-export:
+	docker compose run --rm go-demo audit-export $(KEEP_DAYS)
+
+audit-leave:
+	docker compose run --rm go-demo audit-leave $(TENANT)
 
 kotlin-demo:
 	docker compose run --rm --build kotlin-demo

@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 A proof of concept for data protection by design: PostgreSQL domain types mark personal data in an invented field-service app, and software reads the marks.
-PostgreSQL, a Go demo with a web page, a stand-in user store, a stand-in key volume and a Kotlin demo, all run in Docker.
+PostgreSQL, a Go demo with a web page, a stand-in user store, a stand-in key volume, a stand-in archive volume and a Kotlin demo, all run in Docker.
 
 ## Commands
 
@@ -14,6 +14,8 @@ make demo-unmarked   # watch the check fail on a new column
 make go-demo         # Go demo, exits 0 when all behaves
 make gap1            # gap 1 job: add the rule, convert e-mails in who-did-it columns to user ids, validate the rule
 make gap2            # gap 2 example: record the decision, encrypt the identity number, reveal, refuse
+make audit-export     # daily export of the trail to the archive volume as the migration role; KEEP_DAYS=0 also deletes the exported lines at once
+make audit-leave TENANT=1  # delete one customer's folder from the archive
 make kotlin-demo     # Kotlin demo
 make check-timing    # time the check query
 make down            # stop and delete the data
@@ -36,7 +38,11 @@ make down            # stop and delete the data
 - The key is a file in the volume `gdpr_poc_keys` (the compose project name is in front of it), mounted only in `web` and `go-demo`: never in the repo, the database or an environment variable. Only the gap 2 job makes it (`personal.CreateKey`); the reveal reads it (`personal.LoadKey`) and fails when it is missing.
 - An encrypted value is bound to table, column and row key (AES-GCM additional data): a renamed table or column, or a changed key, needs re-encryption.
 - The database tests the shape of a stored encrypted value, not that it is ciphertext. The type change in step a must come before the rule: a rule on the target type makes the change read every row.
-- `audit_log` is append-only for the application by trigger (error code `AU001`); the owner role and a superuser can disable it. Every actor column of the app is in the gap 1 work list, so `TryEmail` skips a column with that code. A reveal writes the audit line before it decrypts, in one transaction.
+- `audit_log` refuses UPDATE and TRUNCATE by trigger, and a DELETE of a line that no row of `audit_export` covers (error code `AU001`). Only the owner role can insert into `audit_export`, so the export runs as `MIGRATOR_URL`; the owner role and a superuser can disable the triggers, and the owner can record an export no file stands behind. Every actor column of the app is in the gap 1 work list, so `TryEmail` skips a column with that code. A reveal writes the audit line before it decrypts, in one transaction.
+- The trigger function `audit_row_change` (`0006_audit_trail.sql`) is on `contact_person`, `technician` and `work_order`. It asks `personal_data_inventory` which fields are marked (for a partition, the top parent): those are listed by name only, the others with old and new value. It names no table or column of the app except `tenant_id`. A new table needs the trigger attached; TRUNCATE of an app table writes no line. Its limits are in the comment above it. `TrailCheck` names `phone` on purpose, so it fails when that mark is gone.
+- The actor of a trail line is the transaction-local setting `app.actor` (`setActor` in `go/internal/actions/trail.go`); unset gives `unknown`. The gap jobs set `job:gap1` and `job:gap2`. The Kotlin demo sets none.
+- The archive volume `gdpr_poc_archive` (`/archive`) is mounted only in `web` and `go-demo`. The export job (`ExportTrail`) never rewrites a file, reads each file back before it records it, and takes a session advisory lock (a second run does nothing and exits 0). The keep period is invented and counts from the line's own time; the month folder is UTC. A file with no record that differs from what the run would write stays in the archive and stops the next run until a person has looked at it.
+- No GET endpoint writes to the database (`/api/trail` builds its illustration in memory).
 - Wording on the slides stays soft and never suggests careless design.
 - No decision record or plan page cited in code or comments.
 - A migration holds only objects inside its own schema; `db/provision.sql` holds the database, roles and grants.
@@ -51,11 +57,11 @@ make down            # stop and delete the data
 | `db/gap-fixes/` | schema changes applied by the gap jobs |
 | `db/check/` | the column check and its list of exceptions |
 | `db/demo/` | the change used to try the check |
-| `go/cmd/web/` | slide page (10 scenes), its server and Bootstrap |
-| `go/cmd/demo/` | command-line demo; `gap1` and `gap2` run the jobs |
+| `go/cmd/web/` | slide page (12 scenes), its server and Bootstrap |
+| `go/cmd/demo/` | command-line demo; `gap1`, `gap2`, `audit-export` and `audit-leave` run the jobs |
 | `go/cmd/userstore/` | local stand-in for the user store |
-| `go/internal/actions/` | the jobs and checks |
+| `go/internal/actions/` | the jobs and checks; `trail.go` the trail of changes, `archive.go` the export and the archive |
 | `go/internal/personal/` | Go personal data types, the key file and the stored form of an encrypted value |
 | `kotlin/` | Kotlin demo |
 | `scripts/` | shell scripts behind the `make` targets |
-| `docker-compose.yml` | database, web demo, user store, key volume and demo programs |
+| `docker-compose.yml` | database, web demo, user store, key and archive volumes and demo programs |

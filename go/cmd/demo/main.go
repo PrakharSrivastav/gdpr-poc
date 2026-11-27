@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -166,7 +168,98 @@ func gap2() error {
 	return nil
 }
 
+// auditExport runs the daily export of the trail as the migration role, the only role that may record an export.
+// The first argument is the keep period in days.
+func auditExport(args []string) error {
+	ctx := context.Background()
+	v, err := env("MIGRATOR_URL", "ARCHIVE_DIR")
+	if err != nil {
+		return err
+	}
+	days := actions.DefaultKeepDays
+	if len(args) > 0 {
+		if days, err = strconv.Atoi(args[0]); err != nil {
+			return fmt.Errorf("the keep period must be a number of days: %w", err)
+		}
+	}
+	heading("The daily export of the trail")
+	const keep = "A line stays in the database for %d days from its own time, and is deleted then only if it is exported."
+	if days == actions.DefaultKeepDays {
+		fmt.Printf(keep+" This default is invented: the real period is the team's and the customer's decision.\n", days)
+	} else {
+		fmt.Printf(keep+"\n", days)
+	}
+	rep, err := actions.ExportTrail(ctx, v[0], v[1], days)
+	if err != nil {
+		return err
+	}
+	if rep.Busy {
+		// Exit 0: a second start while the first still runs is expected, and the first run does the work.
+		fmt.Println("another export is running: this run did nothing")
+		return nil
+	}
+	if len(rep.Files) == 0 {
+		fmt.Println("No line is waiting for an export: no file was written.")
+	}
+	for _, f := range rep.Files {
+		fmt.Printf("wrote %s: %d lines, ids %d to %d, checksum %s (read back: same count and checksum, recorded)\n", f.File, f.Lines, f.FirstID, f.LastID, f.Checksum)
+	}
+	fmt.Printf("deleted from the database: %d, remaining: %d\n", rep.Deleted, rep.Remaining)
+	if len(rep.Head) > 0 {
+		fmt.Println("first lines of the first file:")
+		for _, r := range rep.Head {
+			fmt.Println("  " + strings.Join(r, ","))
+		}
+	}
+	return nil
+}
+
+// auditLeave deletes the folder of one customer and shows that the files of the others did not change.
+func auditLeave(args []string) error {
+	v, err := env("ARCHIVE_DIR")
+	if err != nil {
+		return err
+	}
+	if len(args) != 1 {
+		return errors.New("give the customer number: make audit-leave TENANT=1")
+	}
+	tenant, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil {
+		return fmt.Errorf("the customer must be a number: %w", err)
+	}
+	rep, err := actions.LeaveArchive(v[0], tenant)
+	if err != nil {
+		return err
+	}
+	heading(fmt.Sprintf("Customer %d leaves: the folder is deleted", tenant))
+	show := func(label string, files []actions.ArchiveFile) {
+		fmt.Println(label)
+		for _, f := range files {
+			fmt.Printf("  %d/%s/%s  %s\n", f.Tenant, f.Month, f.Name, f.Checksum)
+		}
+	}
+	show("before:", rep.Before)
+	show("after:", rep.After)
+	var others []actions.ArchiveFile
+	for _, f := range rep.Before {
+		if f.Tenant != tenant {
+			others = append(others, f)
+		}
+	}
+	if !slices.Equal(others, rep.After) {
+		return errors.New("the files of another customer changed")
+	}
+	fmt.Println("the files of the other customers have the same checksums")
+	return nil
+}
+
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "audit-export" {
+		return auditExport(os.Args[2:])
+	}
+	if len(os.Args) > 1 && os.Args[1] == "audit-leave" {
+		return auditLeave(os.Args[2:])
+	}
 	if len(os.Args) > 1 && os.Args[1] == "gap1" {
 		return gap1()
 	}
@@ -233,6 +326,15 @@ func run() error {
 	if after.Passed || len(after.Problems) != 1 || after.Problems[0].Column != "contact_person.nickname" {
 		return fmt.Errorf("the check did not name contact_person.nickname")
 	}
+
+	heading("5. The trail of one change")
+	ch, err := actions.TrailCheck(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("trail: %w", err)
+	}
+	l := ch.Line
+	fmt.Printf("a change of a phone number and of the active flag (rolled back) wrote one line:\n  actor %s, tenant %d, %s of %s row %d\n  detail %s\n", l.Actor, l.TenantID, l.Action, l.Table, l.RowID, l.Detail)
+	fmt.Println("the changed phone field is listed as personal, by name only; the line holds neither the old nor the new phone number")
 	return nil
 }
 

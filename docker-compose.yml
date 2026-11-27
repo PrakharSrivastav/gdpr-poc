@@ -44,8 +44,10 @@ services:
       MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
       USER_STORE_URL: http://userstore:8081
       KEY_FILE: /keys/key
+      ARCHIVE_DIR: /archive
     volumes:
       - gdpr_poc_keys:/keys
+      - gdpr_poc_archive:/archive
     ports:
       - "127.0.0.1:55480:8080"
     healthcheck:
@@ -67,8 +69,10 @@ services:
       MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
       USER_STORE_URL: http://userstore:8081
       KEY_FILE: /keys/key
+      ARCHIVE_DIR: /archive
     volumes:
       - gdpr_poc_keys:/keys
+      - gdpr_poc_archive:/archive
 
   kotlin-demo:
     build:
@@ -82,6 +86,8 @@ services:
       DB_PASSWORD: local_dummy_app
 
 # The stand-in for a key service: only web and go-demo mount it. It is not in the repo or in the database.
+# The stand-in for a storage bucket: only web and go-demo mount it. The database never sees it.
 volumes:
   gdpr_poc_data:
   gdpr_poc_keys:
+  gdpr_poc_archive:

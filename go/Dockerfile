@@ -4,13 +4,15 @@ WORKDIR /src/go
 COPY go/go.mod go/go.sum ./
 RUN go mod download
 COPY go/ ./
-RUN CGO_ENABLED=0 go build -o /out/ ./cmd/demo ./cmd/web ./cmd/userstore && mkdir /out/keys
+RUN CGO_ENABLED=0 go build -o /out/ ./cmd/demo ./cmd/web ./cmd/userstore && mkdir /out/keys /out/archive
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/demo /demo
 COPY --from=build /out/web /web
 COPY --from=build /out/userstore /userstore
 # A new volume takes its owner from this folder, so the program (not root) can make the key file in it.
 COPY --from=build --chown=65532:65532 /out/keys /keys
+# The same for the archive volume.
+COPY --from=build --chown=65532:65532 /out/archive /archive
 COPY db/check /work/db/check
 COPY db/demo /work/db/demo
 COPY db/gap-fixes /work/db/gap-fixes

@@ -258,6 +258,9 @@ func encryptColumn(ctx context.Context, conn *pgx.Conn, key personal.Key, c Encr
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := setActor(ctx, tx, actorGap2); err != nil {
+		return err
+	}
 	for _, s := range stored {
 		if personal.IsStored(s.Value) {
 			cr.AlreadyStored++

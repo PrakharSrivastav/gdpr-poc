@@ -18,11 +18,13 @@ make demo-unmarked   # adds a column with no decision, shows the check fail, und
 make go-demo         # Go demo: inventory, round trip, masked logging, the check; exits 0 when all behaves as expected
 make gap1            # gap 1 job in three steps: add the rule "no value with an @", replace each e-mail in a who-did-it column by the user's id, validate the rule; prints a report
 make gap2            # gap 2 example, one level on one kind: the identity number of a technician becomes encrypted; prints the type change, the counts, one value before and after, a reveal with its audit line and a refused purpose
-make kotlin-demo     # the same idea in Kotlin; the first run downloads Gradle and takes a few minutes
+make audit-export     # the daily export of the trail of changes to the archive volume, run as the migration role; a line stays in the database for KEEP_DAYS days from its own time (default 90, an invented number) and is deleted then only if it is exported; KEEP_DAYS=0 deletes the exported lines at once
+make audit-leave TENANT=1  # a customer leaves: delete that customer's folder from the archive
+make kotlin-demo     # the same idea in Kotlin; the first run downloads Gradle and takes a few minutes; after make gap1 it also shows the database refusing an e-mail as createdBy
 make check-timing    # time of the check query
 ```
 
-The web page with ten scenes is at http://127.0.0.1:55480 (this computer only). Scenes 7 and 8 run the same conversion as `make gap1`. Scene 10 runs the same job as `make gap2`, and it can also reveal one value and try to save a readable one.
+The web page with twelve scenes is at http://127.0.0.1:55480 (this computer only). Scenes 7 and 8 run the same conversion as `make gap1`. Scene 10 runs the same job as `make gap2`, and it can also reveal one value and try to save a readable one. Scene 11 changes a contact person and shows the line the trail writes. Scene 12 runs the same export as `make audit-export KEEP_DAYS=0` and the same folder deletion as `make audit-leave`.
 The conversion asks a small stand-in for a user store (the `userstore` service) for the id of each e-mail. It is reachable only from inside the compose network.
 Each step of `make gap1` is its own transaction. If the user store is stopped, or an e-mail belongs to two users, the job stops after the first step: the rule is in place (it only refuses new e-mails) and no stored value has changed. Start the store or fix the cause and run `make gap1` again: it finishes what is left. A run after the last step says it is already done.
 
@@ -32,6 +34,9 @@ Each encrypted value is bound to its table, column and row key: a stored value c
 Each step of `make gap2` is its own transaction, so a run that stops can be run again. A run after the last step says it is already done and writes no audit line.
 The demo user of every reveal is `u-1001`, an id of the user store; the demo has no sign-in.
 
+The trail of changes: a trigger writes one line for every change of a contact person, technician or work order into `audit_log`. The trigger asks the catalogue which fields are marked and lists those by name only; a table it is attached to needs a `tenant_id` column and a single-column bigint primary key. The application says who acts with `set_config('app.actor', '<user id>', true)` in the transaction; unset gives `unknown`.
+The export writes each customer's new lines for each month (UTC) to a new CSV file under `<customer>/<yyyy-mm>/` in the Docker volume `gdpr_poc_archive` (mounted in `web` and `go-demo`, at `/archive`), reads the file back, compares the line count and the checksum, and only then records it in `audit_export`. The database refuses to delete a line of `audit_log` that no recorded export covers, and refuses every update and truncate. Only the role that owns `audit_export` can record an export, so the application role cannot make a line deletable; that role could still record a false one, and a real system gives the export its own role and keeps the archive where the application cannot write. A run with nothing new writes no file. A second export started while one runs says so and does nothing. If a run stops after it wrote a file and before it recorded it, the next run records that file when its checksum is the same as what it would write, and stops when it differs. If a file fails the read-back, no line is deleted, and the file stays for a person to look at: the next run stops at it.
+
 ## Other commands
 
 | Command | What it does |
@@ -39,7 +44,6 @@ The demo user of every reveal is `u-1001`, an id of the user store; the demo has
 | `make up` | build and start the containers again, keeps the data; needed after an edit of the page or the Go code |
 | `make provision` | create the database, roles and schema (once) |
 | `make migrate` | apply the migrations that are not applied yet; a migration that fails is not applied at all |
-| `make kotlin-demo` | after `make gap1` it also shows the database refusing an e-mail as `createdBy` |
 
 ## Stop
 
