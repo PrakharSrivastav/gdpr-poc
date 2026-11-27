@@ -231,20 +231,25 @@ const viewBox = view => {
 };
 
 // ranCard draws what the last button of the scene ran: its statements as the database received them, and the
-// database's reply to each. Six show at once, the rest are one click away.
+// database's reply to each. The steps that did the work show first, at most eight; the fold holds every step in order.
+const CHANGES = /^\s*(INSERT|UPDATE|DELETE|ALTER|CREATE|DROP|LOCK|COMMENT|COPY)\b/i;
+const ranWork = ran => ran.filter(e => !e.sql || e.error || CHANGES.test(e.sql) || e.sql.includes("personal_data_inventory")).slice(0, 8);
+
 function ranCard(ran) {
   if (!ran || !ran.length) return null;
   const entry = e => el("div", { className: "d-flex flex-column gap-1" },
-    e.sql ? snippet(e.sql) : el("p", { className: "mb-0", textContent: e.line }),
+    e.sql ? el("div", { className: "small font-monospace border rounded p-2 bg-body-tertiary" }, ...e.sql.trim().split("\n").map(l => el("div", { className: "text-break", textContent: l.trim() || " " }))) : el("p", { className: "mb-0", textContent: e.line }),
     el("div", { className: "d-flex flex-wrap gap-1" },
       e.line ? el("span", { className: "badge text-bg-light border", textContent: "not SQL" }) : null,
       e.times ? el("span", { className: "badge text-bg-secondary", textContent: e.times + " times in a row" }) : null,
       e.reply ? el("span", { className: "badge text-bg-success", textContent: "Database: " + e.reply }) : null,
       e.error ? el("span", { className: "badge text-bg-danger", textContent: "Refused: " + e.error }) : null));
   const panel = card("What just ran", "mt-3",
-    note("Each step this button took, in order, as the database received it. $1, $2 stand for values that are sent apart and never shown here."),
-    ...ran.slice(0, 6).map(entry),
-    ran.length > 6 ? fold(...ran.slice(6).map(entry)) : null);
+    note("The steps that did the work. The fold holds every step in order, with the housekeeping (settings, begin, commit, look-ups). $1, $2 stand for values that are sent apart and never shown here."),
+    ...ranWork(ran).map(entry),
+    el("details", {},
+      el("summary", { className: "link-primary small", textContent: "Every step, in order (" + ran.length + ")" }),
+      el("div", { className: "d-flex flex-column gap-2 mt-2" }, ...ran.map(entry))));
   panel.id = "ran";
   return panel;
 }
