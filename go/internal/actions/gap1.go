@@ -301,7 +301,9 @@ type TryResult struct {
 	Error    string `json:"error"` // the database's refusal
 }
 
-// TryEmail tries to save an e-mail in the first column of the actor type, in a transaction that is rolled back.
+// TryEmail tries to save an e-mail in the first column of the actor type that the rule can answer for, in a
+// transaction that is rolled back. A column of a table that refuses every update (the audit trail) is skipped:
+// it says nothing about the rule.
 func TryEmail(ctx context.Context, migURL string) (TryResult, error) {
 	var res TryResult
 	err := inRolledBackTx(ctx, migURL, func(tx pgx.Tx) error {
@@ -309,30 +311,32 @@ func TryEmail(ctx context.Context, migURL string) (TryResult, error) {
 		if err != nil {
 			return err
 		}
-		if len(cols) == 0 {
-			return errors.New("no column of the actor type")
-		}
-		res.Table, res.Column = cols[0].Table, cols[0].Column
-		tbl, col := pgx.Identifier{res.Table}.Sanitize(), pgx.Identifier{res.Column}.Sanitize()
-		// A failed statement aborts the transaction, so the try runs in a savepoint.
-		sp, err := tx.Begin(ctx)
-		if err != nil {
-			return err
-		}
-		defer sp.Rollback(ctx)
-		tag, err := sp.Exec(ctx, fmt.Sprintf("UPDATE %[1]s SET %[2]s = 'someone@example.invalid' WHERE ctid = (SELECT ctid FROM %[1]s LIMIT 1)", tbl, col))
-		if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == "23514" {
-			res.Error = pgErr.Message
+		for _, c := range cols {
+			res = TryResult{Table: c.Table, Column: c.Column}
+			tbl, col := pgx.Identifier{c.Table}.Sanitize(), pgx.Identifier{c.Column}.Sanitize()
+			// A failed statement aborts the transaction, so each try runs in a savepoint.
+			sp, err := tx.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			tag, err := sp.Exec(ctx, fmt.Sprintf("UPDATE %[1]s SET %[2]s = 'someone@example.invalid' WHERE ctid = (SELECT ctid FROM %[1]s LIMIT 1)", tbl, col))
+			sp.Rollback(ctx)
+			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == AppendOnlyCode {
+				continue
+			} else if ok && pgErr.Code == "23514" {
+				res.Error = pgErr.Message
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() == 0 {
+				return fmt.Errorf("%s.%s has no row to try on", c.Table, c.Column)
+			}
+			res.Accepted = true
 			return nil
 		}
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() == 0 {
-			return fmt.Errorf("%s.%s has no row to try on", res.Table, res.Column)
-		}
-		res.Accepted = true
-		return nil
+		return errors.New("no column of the actor type that accepts updates")
 	})
 	return res, err
 }

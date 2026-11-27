@@ -43,6 +43,9 @@ services:
       DATABASE_URL: postgres://poc_app:local_dummy_app@db:5432/gdpr_poc
       MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
       USER_STORE_URL: http://userstore:8081
+      KEY_FILE: /keys/key
+    volumes:
+      - gdpr_poc_keys:/keys
     ports:
       - "127.0.0.1:55480:8080"
     healthcheck:
@@ -63,6 +66,9 @@ services:
       DATABASE_URL: postgres://poc_app:local_dummy_app@db:5432/gdpr_poc
       MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
       USER_STORE_URL: http://userstore:8081
+      KEY_FILE: /keys/key
+    volumes:
+      - gdpr_poc_keys:/keys
 
   kotlin-demo:
     build:
@@ -75,5 +81,7 @@ services:
       DB_USER: poc_app
       DB_PASSWORD: local_dummy_app
 
+# The stand-in for a key service: only web and go-demo mount it. It is not in the repo or in the database.
 volumes:
   gdpr_poc_data:
+  gdpr_poc_keys:

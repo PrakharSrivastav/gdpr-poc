@@ -38,7 +38,7 @@
 <script>
 const GAPS = [
   { name: "Who did it", fix: "gap1_actor_no_email.sql" },
-  { name: "Contact data of other people" },
+  { name: "Contact data of other people", fix: "gap2_encrypted_validated.sql", label: "one level shown" },
   { name: "Logs" },
   { name: "Deletion in time" },
   { name: "Showing what was decided" },
@@ -137,11 +137,17 @@ function head(kicker, title, lead, extra) {
 const article25 = () => el("p", { className: "small text-body-secondary mb-2" },
   el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 25(1), data protection by design" }));
 
+const article32 = () => el("p", { className: "small text-body-secondary mb-2" },
+  el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 32(1), security of processing" }));
+
 const article51c = () => el("p", { className: "small text-body-secondary mb-2" },
   el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 5(1)(c), data minimisation" }));
 
 // A value may only break after its @, never in the middle of a word.
 const breakable = v => v.includes("@") ? [v.slice(0, v.indexOf("@") + 1), el("wbr"), v.slice(v.indexOf("@") + 1)] : [v];
+
+// A long value with no space (a stored ciphertext) is cut and may only break after a colon, never in the middle of a run of digits.
+const cutLong = v => v.length > 40 && !v.includes(" ") ? [...v.slice(0, 40).split(":").flatMap((p, i) => i ? [":", el("wbr"), p] : [p]), "..."] : [v];
 
 // whoTable shows the stored who-did-it values of the work orders; a NULL is a dash.
 const whoTable = rows => table(["Id", "Created by", "Closed by", "Performed by"], rows.map(r => el("tr", {},
@@ -154,12 +160,12 @@ const card = (title, className, ...children) => el("section", { className: "card
 
 function table(headings, rows, className) {
   return el("table", { className: "table table-sm mb-0 " + (className || "") },
-    el("thead", {}, el("tr", {}, ...headings.map(h => el("th", { textContent: h, className: "py-0" })))),
+    el("thead", {}, el("tr", {}, ...headings.map(h => el("th", { textContent: h, className: "py-0 text-nowrap" })))),
     el("tbody", {}, ...rows));
 }
 
-function actButton(label, fn) {
-  return el("button", { className: "btn btn-primary fw-semibold", textContent: label, disabled: busy, onclick: () => work(fn) });
+function actButton(label, fn, off) {
+  return el("button", { className: "btn btn-primary fw-semibold", textContent: label, disabled: busy || Boolean(off), onclick: () => work(fn) });
 }
 
 // Each scene: gap (strip highlight), load (reads real data on entry) and draw.
@@ -324,14 +330,108 @@ const SCENES = [
       ];
     },
   },
+  {
+    gap: 1,
+    load: async () => { memory.inventory = await call("GET", "/api/inventory"); memory.gap2 = await call("GET", "/api/gap2"); },
+    draw: () => {
+      const g = memory.gap2;
+      // One row per kind and whose-data pair, counted from the catalogue.
+      const groups = [];
+      for (const r of memory.inventory ? memory.inventory.rows : []) {
+        let x = groups.find(x => x.kind === r.kind && x.subject === r.subject);
+        if (!x) groups.push(x = { kind: r.kind, subject: r.subject, n: 0 });
+        x.n++;
+      }
+      return [
+        ...head("Gap 2 · Contact data of other people", "Contact data of other people: the problem, and three levels",
+          "Names, phone numbers, e-mails, addresses and identity numbers of contact persons and staff are kept in the database. Most of it is plain text, and the team can pick another level for each kind.", article32()),
+        g && memory.inventory ? el("div", { className: "row g-2" },
+          el("div", { className: "col-4" }, card("Stored now: the first row of each table", "h-100", ...g.stored.map(t => [
+            el("h3", { className: "h6 small fw-bold mb-0 mt-1", textContent: t.table }),
+            el("table", { className: "table table-sm small mb-0" }, el("tbody", {}, ...t.columns.map((c, i) => el("tr", {},
+              el("td", { className: "py-0 text-body-secondary", textContent: c }),
+              el("td", { className: "py-0 text-break" }, ...cutLong(t.row && t.row[i] !== null ? t.row[i] : "–")))))),
+          ]))),
+          el("div", { className: "col-4" }, card("The level is a decision", "h-100",
+            el("p", { className: "small mb-1", textContent: "The level was rarely a written decision. The marks give a place to record it. The law asks for a level of protection that fits the risk. It does not order encryption of everything." }),
+            el("p", { className: "small fw-bold mb-0", textContent: "Three levels a team can choose, for each kind of data:" }),
+            el("ol", { className: "small ps-3 mb-1" },
+              el("li", { textContent: "Readable, with limited access: the people and programs that may read the table." }),
+              el("li", { textContent: "Masked on screen: shown as *** and revealed only through a recorded \"reveal\"." }),
+              el("li", { textContent: "Encrypted by the application: the database holds only ciphertext, text that cannot be read without a key." })),
+            el("p", { className: "small mb-1", textContent: "Encryption has a price: an encrypted value cannot be searched by a part of it, and every screen and export must decrypt it." }),
+            el("p", { className: "small fw-bold mb-0", textContent: "The team decides the level for each kind of data. This demo decides nothing." }))),
+          el("div", { className: "col-4" }, card("The list a team fills in", "h-100",
+            table(["Kind", "Whose data", "Columns", "Level"], groups.map(x => el("tr", {},
+              el("td", { className: "py-0 small text-nowrap", textContent: x.kind }),
+              el("td", { className: "py-0 small", textContent: x.subject }),
+              el("td", { className: "py-0 small", textContent: x.n }),
+              el("td", { className: "py-0 small text-body-secondary", textContent: "" }))), ""),
+            note("Read from the catalogue. The column \"Level\" is empty: it is to be decided by the team.")))) : waiting(),
+      ];
+    },
+  },
+  {
+    gap: 1,
+    load: async () => { memory.gap2 = await call("GET", "/api/gap2"); },
+    draw: () => {
+      const g = memory.gap2, rep = memory.encrypted, rev = memory.revealed, tried = memory.readable;
+      const on = Boolean(g && g.columns.length);
+      const done = Boolean(rep) || Boolean(state && state.applied.includes(GAPS[1].fix));
+      const first = rep && rep.columns && rep.columns[0];
+      const pick = (id, options, value) => el("select", { id, className: "form-select form-select-sm mb-2", disabled: busy || !on,
+        onchange: e => { memory[id] = e.target.value; } },
+        ...options.map(o => el("option", { value: o.value, selected: String(o.value) === String(value), textContent: o.text })));
+      const purposes = g ? g.purposes.map(x => ({ value: x, text: x.replaceAll("_", " ") })) : [];
+      const rows = g ? g.masked.map(m => ({ value: m.table + "|" + m.column + "|" + m.id, text: m.table + "." + m.column + ", row " + m.id + " (" + m.value + ")" })) : [];
+      return [
+        ...head("Gap 2 · Contact data of other people", "One level on one kind, as an example",
+          "Suppose the team picks \"encrypted\" for the identity number of a technician.", article32()),
+        g ? el("div", { className: "row g-2" },
+          el("div", { className: "col-4" }, card("1. The decision, recorded and acted on", "h-100",
+            el("div", { className: "mb-2" }, actButton("Record the decision and encrypt", async () => { memory.encrypted = await call("POST", "/api/gap2/encrypt"); memory.gap2 = await call("GET", "/api/gap2"); memory.revealed = null; memory.readable = null; })),
+            !done ? quietText("Not run yet.") : [
+              first ? el("div", { className: "small" },
+                el("div", {}, "Type: ", code(first.before), " → ", code(rep.kind)),
+                memory.encrypted.sample && el("div", {}, "Before: ", code(memory.encrypted.sample.before)),
+                memory.encrypted.sample && el("div", { className: "text-break" }, "After: ", code(memory.encrypted.sample.after)),
+                el("div", {}, "Values encrypted: " + first.encrypted)) : null,
+              rep && rep.alreadyDone ? note("Already done. Nothing was changed.") : null,
+              !first ? el("div", { className: "small" }, ...g.columns.map(c => el("div", {}, c.table + "." + c.column + ": " + c.stored + " of " + c.values + " values in the stored form"))) : null,
+              note("The database tests the shape of every stored value. It cannot test that the bytes are really ciphertext.")])),
+          el("div", { className: "col-4" }, card("2. Reveal one value", "h-100",
+            rows.length ? [pick("purpose", purposes, memory.purpose), pick("row", rows, memory.row)] : quietText(on ? "No row holds a value to reveal." : "Waiting for the decision."),
+            rows.length ? el("div", { className: "mb-2" }, actButton("Reveal one value", async () => {
+              const [table, column, id] = (memory.row || (rows[0] && rows[0].value)).split("|");
+              const q = new URLSearchParams({ table, column, row: id, purpose: memory.purpose || purposes[0].value });
+              memory.revealed = await call("POST", "/api/gap2/reveal?" + q);
+            }, !on)) : null,
+            rev && (rev.refused ? note(rev.refused) : el("div", { className: "small border rounded p-2 text-break bg-success-subtle border-success" },
+              el("div", {}, "Value: ", code(rev.value)),
+              el("div", { className: "mt-1" }, "Audit line " + rev.audit.id + ": " + rev.audit.actor + " did " + rev.audit.action + " on " + rev.audit.table + "." + rev.audit.column +
+                ", row " + rev.audit.rowId + ", for " + rev.audit.purpose.replaceAll("_", " ") + ", at " + new Date(rev.audit.at).toLocaleTimeString("en-GB") + ". The value is not in the line."))),
+            null)),
+          el("div", { className: "col-4" }, card("3. Try to save a readable value", "h-100",
+            el("div", { className: "mb-2" }, actButton("Try to save a readable value", async () => { memory.readable = await call("POST", "/api/gap2/try-readable"); }, !on)),
+            tried && el("div", { className: "small border rounded p-2 text-break " + (tried.accepted ? "bg-warning-subtle" : "bg-success-subtle border-success") },
+              el("div", { textContent: tried.table + "." + tried.column + (tried.accepted ? " accepted it." : " refused it:") }),
+              el("div", { textContent: tried.accepted ? "The rule is not there yet." : tried.error })),
+            tried && note("This was a test. Nothing was saved."),
+            !on && quietText("Waiting for the decision.")))) : waiting(),
+        el("p", { className: "small fw-bold mt-2 mb-0", textContent: "The application encrypts; the database only tests the shape." }),
+        el("p", { className: "small mb-0", textContent: "The team decides the level; this is one example. Not built here: a second column can hold a keyed hash of the value (a short code made from it with a secret key), so two rows can be matched without decrypting." }),
+      ];
+    },
+  },
 ];
 
 function render() {
   const scene = SCENES[current];
   const shown = g => Boolean(g.fix && state && state.applied.includes(g.fix));
+  const done = g => g.label ? "alert-info" : "alert-success";
   document.getElementById("strip").replaceChildren(...GAPS.map((g, i) => el("li", { className: "col" }, el("div", {
-    className: "alert " + (shown(g) ? "alert-success" : "alert-secondary") + " small h-100 mb-0 py-1 px-2" + (scene.gap === i ? " border-3 border-primary" : "") },
-    el("b", { textContent: (i + 1) + ". " + g.name + (shown(g) ? " ✓ shown" : "") })))));
+    className: "alert " + (shown(g) ? done(g) : "alert-secondary") + " small h-100 mb-0 py-1 px-2" + (scene.gap === i ? " border-3 border-primary" : "") },
+    el("b", { textContent: (i + 1) + ". " + g.name + (shown(g) ? (g.label ? " · " + g.label : " ✓ shown") : "") })))));
   document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean));
   document.getElementById("slide").textContent = "Scene " + (current + 1) + " of " + SCENES.length;
   document.getElementById("back").disabled = busy || current === 0;

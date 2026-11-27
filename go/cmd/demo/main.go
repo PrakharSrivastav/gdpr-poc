@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gdprpoc/internal/actions"
+	"gdprpoc/internal/personal"
 )
 
 func heading(s string) { fmt.Printf("\n===== %s =====\n", s) }
@@ -74,9 +76,102 @@ func printReport(rep actions.ConvertReport) {
 	}
 }
 
+// gap2 runs the example decision (an encrypted identity number), then shows a reveal and a refused purpose.
+func gap2() error {
+	ctx := context.Background()
+	v, err := env("DATABASE_URL", "MIGRATOR_URL", "DB_DIR", "KEY_FILE")
+	if err != nil {
+		return err
+	}
+	dbURL, migURL, dbDir, keyPath := v[0], v[1], v[2], v[3]
+	heading("Gap 2: one level on one kind")
+	fmt.Println("Example decision: the identity number of a technician is kept encrypted. The demo decides nothing for other data.")
+	rep, err := actions.EncryptColumns(ctx, migURL, dbDir, keyPath)
+	if err != nil {
+		return err
+	}
+	if rep.AlreadyDone {
+		fmt.Printf("Already done: %s is recorded in schema_migration. Nothing was changed.\n", rep.Version)
+	} else {
+		if len(rep.Columns) == 0 {
+			fmt.Printf("No column has the type %s: nothing was encrypted. The rule was added and tested on the type alone.\n", rep.Kind)
+		} else {
+			heading("The type change")
+		}
+		for _, c := range rep.Columns {
+			fmt.Printf("%s.%s: %s -> %s\n", c.Table, c.Column, c.Before, rep.Kind)
+		}
+		if len(rep.Columns) > 0 {
+			heading("Values encrypted per column")
+			fmt.Printf("%-24s %9s %14s\n", "column", "encrypted", "already stored")
+			for _, c := range rep.Columns {
+				fmt.Printf("%-24s %9d %14d\n", c.Table+"."+c.Column, c.Encrypted, c.AlreadyStored)
+			}
+		}
+		if s := rep.Sample; s != nil {
+			heading("One stored value")
+			fmt.Printf("%s.%s, row %d\nbefore: %s\nafter:  %s\n", s.Table, s.Column, s.RowID, s.Before, s.After)
+		}
+	}
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	masked, err := actions.Masked(ctx, pool)
+	if err != nil {
+		return err
+	}
+	if len(masked) == 0 {
+		fmt.Println("\nNo row holds an encrypted value: no reveal to show.")
+		return nil
+	}
+	key, err := personal.LoadKey(keyPath)
+	if err != nil {
+		return err
+	}
+	m := masked[0]
+	if !rep.AlreadyDone {
+		heading("A reveal")
+		fmt.Printf("masked list: %s.%s row %d shows %s\n", m.Table, m.Column, m.ID, m.Value)
+		got, err := actions.Reveal(ctx, pool, key, m.Table, m.Column, m.ID, actions.Purposes[0])
+		if err != nil {
+			return err
+		}
+		a := got.Audit
+		fmt.Printf("value returned: %s\naudit line %d: at %s by %s, action %s, purpose %s, %s.%s row %d (no value)\n",
+			got.Value, a.ID, a.At.UTC().Format("15:04:05 UTC"), a.Actor, a.Action, a.Purpose, a.Table, a.Column, a.RowID)
+	} else {
+		fmt.Println("\nNo reveal this time: a reveal writes an audit line, and a run that is already done changes nothing.")
+	}
+	heading("A purpose that is not on the list")
+	var lines int
+	count := func() error { return pool.QueryRow(ctx, "SELECT count(*) FROM audit_log").Scan(&lines) }
+	if err := count(); err != nil {
+		return err
+	}
+	before := lines
+	_, err = actions.Reveal(ctx, pool, key, m.Table, m.Column, m.ID, "curiosity")
+	if !errors.Is(err, actions.ErrRefused) {
+		return fmt.Errorf("a purpose outside the list was not refused: %v", err)
+	}
+	fmt.Println(err)
+	if err := count(); err != nil {
+		return err
+	}
+	fmt.Printf("audit lines before: %d, after: %d\n", before, lines)
+	if before != lines {
+		return errors.New("a refused reveal wrote an audit line")
+	}
+	return nil
+}
+
 func run() error {
 	if len(os.Args) > 1 && os.Args[1] == "gap1" {
 		return gap1()
+	}
+	if len(os.Args) > 1 && os.Args[1] == "gap2" {
+		return gap2()
 	}
 	ctx := context.Background()
 	v, err := env("DATABASE_URL", "MIGRATOR_URL", "DB_DIR")

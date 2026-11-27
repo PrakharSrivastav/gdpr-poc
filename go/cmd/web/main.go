@@ -1,5 +1,5 @@
 // Command web serves the slide page and the JSON endpoints behind it.
-// It has no sign-in, runs schema changes and shows stored personal values in clear, so it is meant to be
+// It has no sign-in, runs schema changes and shows stored personal values in clear, so it is
 // published on loopback only.
 package main
 
@@ -7,11 +7,14 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +40,7 @@ type app struct {
 	pool          *pgxpool.Pool
 	migURL, dbDir string
 	storeURL      string
+	keyPath       string
 	// Jobs run one at a time: a second click waits for the first and then runs too.
 	mu sync.Mutex
 }
@@ -62,6 +66,7 @@ func main() {
 		return v
 	}
 	dbURL, migURL, dbDir, storeURL := get("DATABASE_URL"), get("MIGRATOR_URL"), get("DB_DIR"), get("USER_STORE_URL")
+	keyPath := get("KEY_FILE")
 	if len(missing) > 0 {
 		log.Fatalf("set these environment variables: %s", strings.Join(missing, ", "))
 	}
@@ -69,7 +74,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("database pool: %v", err)
 	}
-	a := &app{pool: pool, migURL: migURL, dbDir: dbDir, storeURL: storeURL}
+	a := &app{pool: pool, migURL: migURL, dbDir: dbDir, storeURL: storeURL, keyPath: keyPath}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(http.ResponseWriter, *http.Request) {})
@@ -87,6 +92,13 @@ func main() {
 	mux.HandleFunc("GET /api/actors", a.asJSON(a.actors))
 	mux.HandleFunc("POST /api/gap1/convert", a.asJSON(a.convert))
 	mux.HandleFunc("POST /api/gap1/try-email", a.asJSON(a.tryEmail))
+	mux.HandleFunc("GET /api/gap2", a.asJSON(a.gap2))
+	mux.HandleFunc("POST /api/gap2/encrypt", a.asJSON(a.encrypt))
+	mux.HandleFunc("POST /api/gap2/try-readable", a.asJSON(a.tryReadable))
+	mux.HandleFunc("POST /api/gap2/reveal", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		a.asJSON(func(ctx context.Context) (any, error) { return a.reveal(ctx, q) })(w, r)
+	})
 
 	srv := &http.Server{Addr: addr, Handler: guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("web demo on %s", addr)
@@ -222,4 +234,47 @@ func (a *app) convert(ctx context.Context) (any, error) {
 
 func (a *app) tryEmail(ctx context.Context) (any, error) {
 	return actions.TryEmail(ctx, a.migURL)
+}
+
+// gap2 answers what the scenes of gap 2 read: the first row of every table with data about someone other than the
+// user, the columns of the encrypted type with their counts, the masked list and the purposes.
+func (a *app) gap2(ctx context.Context) (any, error) {
+	stored, err := actions.StoredRows(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	counts, err := actions.EncryptedCounts(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	masked, err := actions.Masked(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"query": actions.EncryptedQuery, "stored": stored, "columns": counts, "masked": masked, "purposes": actions.Purposes}, nil
+}
+
+func (a *app) encrypt(ctx context.Context) (any, error) {
+	return actions.EncryptColumns(ctx, a.migURL, a.dbDir, a.keyPath)
+}
+
+func (a *app) tryReadable(ctx context.Context) (any, error) {
+	return actions.TryReadable(ctx, a.migURL)
+}
+
+// reveal answers a refusal as 200 with a "refused" text: it is an expected answer, not a failure.
+func (a *app) reveal(ctx context.Context, q url.Values) (any, error) {
+	row, err := strconv.ParseInt(q.Get("row"), 10, 64)
+	if err != nil {
+		return map[string]string{"refused": "the row must be a number"}, nil
+	}
+	key, err := personal.LoadKey(a.keyPath)
+	if err != nil {
+		return nil, err
+	}
+	res, err := actions.Reveal(ctx, a.pool, key, q.Get("table"), q.Get("column"), row, q.Get("purpose"))
+	if errors.Is(err, actions.ErrRefused) {
+		return map[string]string{"refused": err.Error()}, nil
+	}
+	return res, err
 }

@@ -26,6 +26,9 @@ type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
 }
 
+// AppendOnlyCode is the error code the trigger of audit_log raises (db/migrations/0005_audit_log.sql).
+const AppendOnlyCode = "AU001"
+
 type InventoryRow struct {
 	Table   string `json:"table"`
 	Column  string `json:"column"`
@@ -222,7 +225,7 @@ type RoundTripResult struct {
 const (
 	writtenName  = "Pat Roundtrip"
 	writtenEmail = "pat.roundtrip@example.invalid"
-	writtenActor = "user:9001"
+	writtenActor = "u-1001"
 	writtenExtra = `{"floor": 3}`
 )
 
