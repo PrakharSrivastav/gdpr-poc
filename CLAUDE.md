@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 A proof of concept for data protection by design: PostgreSQL domain types mark personal data in an invented field-service app, and software reads the marks.
-PostgreSQL, a Go demo with a page of 15 scenes, a user store, key and archive stand-ins and a Kotlin demo, all in Docker. How to run it: `README.md`.
+PostgreSQL, a Go demo with a page of 17 scenes, a user store, key and archive stand-ins and a Kotlin demo, all in Docker. How to run it: `README.md`.
 
 ## Commands
 
@@ -57,7 +57,7 @@ make down            # stop, deletes the data
 |---|---|
 | `db/provision.sql`, `db/migrations/`, `db/gap-fixes/` | database and roles; schema; changes applied by the gap jobs |
 | `db/check/`, `db/demo/` | the column check and its exceptions; the change used to try it |
-| `go/cmd/web/` | the page (`page.html`, 15 scenes), its server, vendored Bootstrap in `static/` |
+| `go/cmd/web/` | the page (`page.html`, 17 scenes), its server, vendored Bootstrap in `static/` |
 | `go/cmd/demo/` | command-line demo and the job commands |
 | `go/cmd/userstore/` | stand-in for the user store |
 | `go/cmd/logcheck/`, `go/internal/logcheck/` | the build check for log calls; `testdata/bad` is its bad example |

@@ -19,21 +19,21 @@ Then open http://127.0.0.1:55480. The page answers on this computer only. Use th
 
 ## What you will see
 
-The page has 15 scenes. The last column says which buttons change data; `make demo` puts the data back.
+The page has 17 scenes. The last column says which buttons change data; `make demo` puts the data back.
 
 The database can be marked first. Code that writes its own SQL keeps working with plain strings (`make go-demo`, step 2). Code that checks its classes against the database at start-up needs one `@Column(columnDefinition = "personal_text")` per marked field in the same release, and the field may stay a String (`make kotlin-demo`, steps b and b2). A length limit on the old type stays with a rule on the column, and a rule on a type needs its conversion first.
 
 | Scenes | Show | Buttons |
 |---|---|---|
 | 1 and 2 | The idea: a table with no marks | none |
-| 3 | The same table with marks, and what the code needs when the database is marked first | **Try plain Go code on a marked field** runs in a transaction that is rolled back |
-| 4 to 6 | One list of marked fields and the definition of its view, the check on a new column, marking a table that holds rows | the check and the marking run on made-up changes and are rolled back or removed again |
-| 7 and 8 | Gap 1, who did it: e-mails in who-did-it columns become user ids | **Convert the e-mails to ids** changes data |
-| 9 and 10 | Gap 2, contact data of other people: one level on one kind (an encrypted identity number) | **Record the decision and encrypt** changes data; **Reveal one value** writes an audit line |
-| 11 and 12 | The trail of changes and its archive | **Change a contact person**, **Run the daily export** and **A customer leaves** change data |
-| 13 | Gap 3, logs: recorded reads, masked values, a build check on log calls | **Search** writes an event |
-| 14 | Gap 4, deletion in time: a period on the record | **Run the deletion job** deletes and strips rows |
-| 15 | Where each gap stands, and what a mark cannot do | none |
+| 3 to 5 | The mark in three steps: the marking types, the same table with marks, and what the code needs when the database is marked first | **Try plain Go code on a marked field** (scene 5) runs in a transaction that is rolled back |
+| 6 to 8 | One list of marked fields and the definition of its view, the check on a new column, marking a table that holds rows | the check and the marking run on made-up changes and are rolled back or removed again |
+| 9 and 10 | Gap 1, who did it: e-mails in who-did-it columns become user ids | **Convert the e-mails to ids** changes data |
+| 11 and 12 | Gap 2, contact data of other people: one level on one kind (an encrypted identity number) | **Record the decision and encrypt** changes data; **Reveal one value** writes an audit line |
+| 13 and 14 | The trail of changes and its archive | **Change a contact person**, **Run the daily export** and **A customer leaves** change data |
+| 15 | Gap 3, logs: recorded reads, masked values, a build check on log calls | **Search** writes an event |
+| 16 | Gap 4, deletion in time: a period on the record | **Run the deletion job** deletes and strips rows |
+| 17 | Where each gap stands, and what a mark cannot do | none |
 
 ## Commands
 
@@ -117,7 +117,7 @@ Steps 5 to 7 are optional and work in any order. To show the page, tell the user
 | `db/gap-fixes/` | schema changes applied by the gap jobs |
 | `db/check/` | the column check and its list of exceptions |
 | `db/demo/` | the change used to try the check |
-| `go/cmd/web/` | the page (15 scenes) and its server |
+| `go/cmd/web/` | the page (17 scenes) and its server |
 | `go/cmd/demo/` | the command-line demo and the jobs |
 | `go/cmd/userstore/` | stand-in for the user store |
 | `go/cmd/logcheck/`, `go/internal/logcheck/` | the build check for log calls |

@@ -6,12 +6,6 @@
 <link rel="icon" href="data:,">
 <title>Data protection by design</title>
 <link rel="stylesheet" href="static/bootstrap.min.css">
-<style>
-  /* Text and spacing grow with the screen, so the scenes can be read when projected. */
-  html { font-size:clamp(16px, 1.3vw, 28px); }
-  /* Bootstrap's own focus ring is too faint to see on a projector. */
-  .btn:focus-visible, .nav-link:focus-visible { outline:3px solid var(--bs-link-color); outline-offset:2px; }
-</style>
 <script>
   // Bootstrap picks its colours from this attribute; it does not follow the system setting by itself.
   // In the head, so a dark system never shows a light page first.
@@ -21,13 +15,13 @@
   applyTheme();
 </script>
 </head>
-<body class="lh-sm d-flex flex-column min-vh-100">
-<header class="container-fluid px-4 pt-2"><ol id="strip" class="row row-cols-5 g-2 list-unstyled mb-0" aria-label="The five gaps"></ol></header>
-<main class="container-fluid px-4 pt-2 flex-grow-1">
+<body class="d-flex flex-column min-vh-100">
+<header class="container-xxl pt-2"><ol id="strip" class="list-unstyled d-flex flex-wrap justify-content-center gap-2 mb-0" aria-label="The five gaps"></ol></header>
+<main class="container-xxl pt-3 pb-1 flex-grow-1">
   <div id="scene"></div>
-  <p id="status" class="text-danger-emphasis fw-bold mt-1 mb-0" role="status" aria-live="polite"></p>
+  <p id="status" hidden class="text-danger-emphasis fw-bold mt-3 mb-0" role="status" aria-live="polite"></p>
 </main>
-<nav class="container-fluid px-4 py-2 d-flex justify-content-between align-items-center gap-3">
+<nav class="container-xxl py-2 d-flex justify-content-between align-items-center gap-3">
   <button id="back" class="btn btn-secondary text-nowrap flex-shrink-0">← Back</button>
   <strong id="slide" class="fs-5 text-nowrap"></strong>
   <small class="text-body-secondary text-center">Made-up data. To start over: <span class="text-nowrap">make demo</span></small>
@@ -40,23 +34,23 @@ const GAPS = [
   { name: "Who did it", fix: "gap1_actor_no_email.sql",
     law: 'Personal data is "limited to what is necessary".', article: "Article 5(1)(c), data minimisation",
     way: "A record names the user by id only; a screen that needs the e-mail asks the user store.",
-    scenes: "scenes 7 and 8" },
+    scenes: "scenes 9 and 10" },
   { name: "Contact data of other people", fix: "gap2_encrypted_validated.sql", label: "one level shown",
     law: '"a level of security appropriate to the risk".', article: "Article 32(1)",
     way: "A level per kind of data, decided and written down: limited access, masked with a reveal, or encrypted.",
-    scenes: "scenes 9 and 10" },
+    scenes: "scenes 11 and 12" },
   { name: "Logs", label: "shown in this session", seen: () => Boolean(memory.searched && memory.logged && memory.logChecked),
     law: 'By default, only the data "necessary for each specific purpose", including its "accessibility".', article: "Article 25(2)",
     way: "One logging rule, the user named by id, and a check that fails the build.",
-    scenes: "scene 13" },
+    scenes: "scene 15" },
   { name: "Deletion in time", label: "a thin slice shown", seen: () => Boolean(memory.retained && !memory.retained.refused && !memory.retained.error),
     law: 'Kept "for no longer than is necessary for the purposes".', article: "Article 5(1)(e), storage limitation",
     way: "A period per record, and a job that removes the person when it ends.",
-    scenes: "scenes 11, 12 and 14" },
+    scenes: "scenes 13, 14 and 16" },
   { name: "Showing what was decided",
     law: 'We must "be able to demonstrate compliance".', article: "Article 5(2), accountability",
     way: "One written rule, checked in the build, and one list of every personal field.",
-    scenes: "in part, scene 4 and the closing scene" },
+    scenes: "in part, scene 6 and the closing scene" },
 ];
 const LAW = "https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng";
 
@@ -114,7 +108,8 @@ const MARKING_TYPES = [
 // The web server cannot run Kotlin: the lines below are what make kotlin-demo prints in its step b and b2.
 const KOTLIN_FIRST = `before  @Column(name = "full_name") var fullName: String
 after   @Column(name = "full_name",
-                columnDefinition = "personal_text") var fullName: String`;
+                columnDefinition = "personal_text")
+        var fullName: String`;
 const KOTLIN_REFUSAL = "Start-up refuses the first: Schema validation: wrong column type encountered in column [full_name] in table [contact_person]; found [personal_text (Types#DISTINCT)], but expecting [varchar(255) (Types#VARCHAR)]";
 const CAVEATS = [
   "A length limit of the old type, such as 100 characters, is not carried by the marking type: keep it with a rule on the column (the scene \"Tables that already exist\" shows how).",
@@ -149,26 +144,33 @@ const code = text => el("code", { className: "text-reset", textContent: text });
 const snippet = (text, className) => el("pre", { className: "small border rounded p-2 mb-0 " + (className || "bg-body-tertiary"), textContent: text });
 const quietText = text => el("p", { className: "text-body-secondary mb-0", textContent: text });
 const waiting = () => quietText("Reading the database.");
-const note = text => el("p", { className: "small my-1", textContent: text });
+const note = text => el("p", { className: "small text-body-secondary mb-0", textContent: text });
 
 // head is the top of every scene: kicker, title, lead and an optional line under it.
 function head(kicker, title, lead, extra) {
-  return [el("p", { className: "small text-uppercase text-body-secondary mb-0", textContent: kicker }),
-    el("h1", { className: "h2 fw-bold mb-1", textContent: title }),
-    el("p", { className: "lead fw-normal mb-2", textContent: lead }), extra || null];
+  return [el("p", { className: "small text-uppercase text-body-secondary mb-1" }, ...[].concat(kicker)),
+    el("h1", { className: "fs-2 fw-bold mb-1", textContent: title }),
+    el("p", { className: "lead " + (extra ? "mb-1" : "mb-3"), textContent: lead }), extra || null];
 }
 
-const article25 = () => el("p", { className: "small text-body-secondary mb-2" },
-  el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 25(1), data protection by design" }));
-
-const article32 = () => el("p", { className: "small text-body-secondary mb-2" },
-  el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 32(1), security of processing" }));
-
-const article51c = () => el("p", { className: "small text-body-secondary mb-2" },
-  el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 5(1)(c), data minimisation" }));
-
-const articleLink = text => el("p", { className: "small text-body-secondary mb-2" },
+const articleLink = text => el("p", { className: "small text-body-secondary mb-3" },
   el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: text }));
+
+const article25 = () => articleLink("GDPR Article 25(1), data protection by design");
+
+const article32 = () => articleLink("GDPR Article 32(1), security of processing");
+
+const article51c = () => articleLink("GDPR Article 5(1)(c), data minimisation");
+
+const stepBadge = n => el("span", { className: "badge text-bg-primary me-2", textContent: n });
+
+// fold hides the long version of a card's text; the text is one click away.
+const fold = (...children) => el("details", {},
+  el("summary", { className: "link-primary small", textContent: "Details" }),
+  el("div", { className: "d-flex flex-column gap-2 mt-2" }, ...children));
+
+// cards lays equal cards in rows of perRow.
+const cards = (perRow, ...items) => el("div", { className: "row g-4 row-cols-" + perRow }, ...items.map(c => el("div", { className: "col" }, c)));
 
 const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
@@ -214,20 +216,19 @@ const whoTable = rows => table(["Id", "Created by", "Closed by", "Performed by"]
   ...[r.createdBy, r.closedBy, r.performedBy].map(v => el("td", { className: "py-0 small" + (v === null ? " text-body-secondary" : "") }, ...(v === null ? ["–"] : breakable(v)))))));
 
 // viewBox shows the view as the database prints it. A line breaks only at an AND or after the first argument of a
-// call, where it changes no meaning, so the box needs no sideways scroll; pre-wrap is the last resort for a long line.
+// call, where it changes no meaning, so the box needs little sideways scroll.
 const viewBox = view => {
-  const box = snippet(view.trim().replace(/ AND /g, "\n        AND ").replace(/("?\w+"?)\(([^(),]+), /g, "$1($2,\n        "));
-  Object.assign(box.style, { fontSize: "0.7em", lineHeight: 1.15, whiteSpace: "pre-wrap" });
-  return box;
+  return snippet(view.trim().replace(/ AND /g, "\n      AND ").replace(/("?\w+"?)\(([^(),]+), /g, "$1($2,\n      "));
 };
 
-// card is a Bootstrap card with a heading.
+// card is a Bootstrap card with a header title.
 const card = (title, className, ...children) => el("section", { className: "card " + className },
-  el("div", { className: "card-body py-2 px-3" }, el("h2", { className: "card-title h6 fw-bold", textContent: title }), ...children));
+  el("h2", { className: "card-header h6 fw-bold mb-0" }, ...[].concat(title)),
+  el("div", { className: "card-body d-flex flex-column gap-2" }, ...children));
 
 function table(headings, rows, className) {
   return el("table", { className: "table table-sm mb-0 " + (className || "") },
-    el("thead", {}, el("tr", {}, ...headings.map(h => el("th", { textContent: h, className: "py-0 text-nowrap" })))),
+    el("thead", {}, el("tr", {}, ...headings.map(h => el("th", { textContent: h, className: "text-nowrap" })))),
     el("tbody", {}, ...rows));
 }
 
@@ -241,16 +242,12 @@ const SCENES = [
     draw: () => [
       ...head("Data protection by design", "One idea",
         "A column is marked as personal when it is designed, and software acts on the mark.", article25()),
-      el("div", { className: "row row-cols-3 g-2" },
-        ...GAPS.map((g, i) => el("div", { className: "col" }, el("section", { className: "card h-100 small" },
-          el("div", { className: "card-header d-flex align-items-baseline gap-2 py-1 px-2" },
-            el("span", { className: "fw-bold text-nowrap", textContent: "Gap " + (i + 1) }), el("h2", { className: "h6 fw-bold mb-0", textContent: g.name })),
-          el("div", { className: "card-body py-1 px-2" },
-            el("p", { className: "mb-1" }, el("b", { className: "text-uppercase text-body-secondary", textContent: "The law " }), g.law, " ",
-              el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: g.article })),
-            el("p", { className: "mb-1" }, el("b", { className: "text-uppercase text-body-secondary", textContent: "A way to meet it " }), g.way),
-            el("p", { className: "mb-0" }, el("b", { className: "text-uppercase text-body-secondary", textContent: "In this demo " }), g.scenes + "."))))),
-        el("div", { className: "col d-flex align-items-center" }, el("p", { className: "small mb-0", textContent: "The scenes take the idea first, then each numbered point one at a time. The last scene says where each stands and what a mark cannot do." }))),
+      cards(3,
+        ...GAPS.map((g, i) => card([el("span", { className: "badge text-bg-primary me-2", textContent: "Gap " + (i + 1) }), g.name], "h-100",
+          el("p", { className: "mb-0" }, g.way),
+          el("p", { className: "small text-body-secondary mb-0", textContent: "In this demo: " + g.scenes + "." }),
+          fold(el("p", { className: "small mb-0" }, g.law, " ", el("a", { className: "text-nowrap", href: LAW, target: "_blank", rel: "noreferrer", textContent: g.article }))))),
+        el("p", { className: "small text-body-secondary align-self-center mb-0", textContent: "The scenes take the idea first, then each numbered point one at a time. The last scene says where each stands and what a mark cannot do." })),
     ],
   },
   {
@@ -266,39 +263,50 @@ const SCENES = [
     ],
   },
   {
+    draw: () => [
+      ...head([stepBadge("Step 1"), "The mark"], "Step 1: create the marking types",
+        "A marking type is a name for text or JSON that software can read as personal data."),
+      cards(3, ...MARKING_TYPES.map(t => card(t.name, "h-100",
+        snippet("CREATE DOMAIN " + t.name + " AS " + t.under + ";"),
+        el("p", { className: "fs-5 mb-0", textContent: t.says })))),
+      el("div", { className: "alert alert-secondary mt-3 mb-0", role: "note", textContent: "A marking type is still text (or JSON) underneath: storage does not change." }),
+    ],
+  },
+  {
+    draw: () => [
+      ...head([stepBadge("Step 2"), "The mark"], "Step 2: use them when a table is designed",
+        "A marked table says in its column types which data is personal, and a note says whose data it is.", article25()),
+      cards(2,
+        card("The marked table", "h-100", snippet(MARKED_TABLE)),
+        card("How a field is noted", "h-100",
+          el("p", { className: "fs-5 mb-0", textContent: "subject= says whose data it is." }),
+          el("p", { className: "fs-5 mb-0", textContent: "A field that is not personal says so:" }),
+          snippet("COMMENT ON COLUMN work_order.status\n  IS 'personal=no'"))),
+    ],
+  },
+  {
     draw: () => {
       const plain = memory.plain;
-      const table = snippet(MARKED_TABLE);
-      table.style.fontSize = "0.72em"; // the longest line must fit the column with no sideways scroll
-      table.style.padding = ".25rem .5rem";
-      const small = (pre, size) => { pre.style.fontSize = size || "0.75em"; pre.style.padding = ".25rem .5rem"; return pre; };
-      const step = (n, title) => el("h2", { className: "h6 fw-bold mb-1" }, el("span", { className: "badge text-bg-primary me-2", textContent: n }), title);
       return [
-        ...head("The mark", "The mark", "Make the types, use them in the table, carry the mark into the code. Proof: make go-demo, make kotlin-demo."),
-        el("div", { className: "row g-3" },
-          el("div", { className: "col-5" },
-            step(1, "Create the marking types"),
-            el("ul", { className: "list-unstyled mb-1" }, ...MARKING_TYPES.map(t => el("li", { className: "mb-1" },
-              el("div", {}, el("code", { className: "fw-bold text-primary-emphasis", textContent: "CREATE DOMAIN " + t.name + " AS " + t.under + ";" })),
-              el("div", { className: "small", textContent: t.says })))),
-            el("p", { className: "small mb-2", textContent: "A marking type is still text (or JSON) underneath: storage does not change." }),
-            step(2, "Use them when a table is designed"), table,
-            el("p", { className: "small mt-1 mb-0" }, "subject= says whose data it is. Not personal: ", code("COMMENT ON COLUMN work_order.status IS 'personal=no'")),
-            el("p", { className: "small text-body-secondary mb-0" }, el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 25(1), data protection by design" }))),
-          el("div", { className: "col-7" },
-            step(3, "Carry the mark into the code"),
-            el("p", { className: "small mb-1" }, el("b", { textContent: "Go" }), ", code that writes its own SQL: the database can change first, because plain strings keep working."),
+        ...head([stepBadge("Step 3"), "The mark"], "Step 3: carry the mark into the code",
+          "Go and Kotlin read the mark in different ways. Proof: make go-demo, make kotlin-demo."),
+        cards(2,
+          card("Go", "h-100",
+            el("p", { className: "mb-0" }, "Code that writes its own SQL: the database can change first, because plain strings keep working."),
             el("div", {}, actButton("Try plain Go code on a marked field", async () => { memory.plain = await call("POST", "/api/plain-go"); })),
             !plain ? quietText("Not run yet. It runs in a transaction that is rolled back.") : [
               note("No type of the code, only plain strings. Read back: " + plain[0].read + "."),
               note("After an UPDATE: " + plain[0].afterUpdate + ". JSON as a string: " + plain[0].extra + ". Same as written, both query modes: " + (plain.every(m => m.same) ? "yes" : "NO") + "."),
             ],
-            el("div", { className: "small d-flex flex-wrap align-items-center gap-2 mt-1" }, "Then, field by field, give the field the type:", small(snippet(GO_SNIPPET), "0.85em"), "It prints ***."),
-            el("p", { className: "small mt-2 mb-1" }, el("b", { textContent: "Kotlin" }), ", code that checks its classes against the database at start-up, such as Hibernate with validation: ",
+            el("p", { className: "mb-0", textContent: "Then, field by field, give the field this type. It prints ***:" }), snippet(GO_SNIPPET)),
+          card("Kotlin", "h-100",
+            el("p", { className: "mb-0" }, "Code that checks its classes against the database at start-up, such as Hibernate with validation: ",
               el("b", { textContent: "one annotation per marked field, in the SAME RELEASE as the database change." })),
-            small(snippet(KOTLIN_FIRST)), note(KOTLIN_REFUSAL),
-            el("p", { className: "small mt-1 mb-1", textContent: "The field may stay a String. Later, the wrapper type with its converter:" }), small(snippet(KOTLIN_SNIPPET)))),
-        el("p", { className: "small mt-2 mb-0" }, el("b", { textContent: "Caveats. " }), CAVEATS.join(" ")),
+            snippet(KOTLIN_FIRST),
+            fold(note(KOTLIN_REFUSAL),
+              el("p", { className: "mb-0", textContent: "The field may stay a String. Later, the wrapper type with its converter:" }), snippet(KOTLIN_SNIPPET)))),
+        el("div", { className: "alert alert-warning small mt-3 mb-0", role: "note" }, el("b", { textContent: "Two caveats" }),
+          el("ul", { className: "mb-0 ps-3" }, ...CAVEATS.map(c => el("li", { textContent: c })))),
       ];
     },
   },
@@ -345,24 +353,31 @@ const SCENES = [
   {
     draw: () => {
       const result = memory.marked;
+      const steps = [
+        { title: "Change the type", sql: "ALTER TABLE ... ALTER COLUMN note\n  TYPE personal_text;",
+          lines: ["The field was varchar(100): text of at most 100 characters. It becomes the marking type, and the table is not copied.",
+            "Lost: the marking type has no length limit."] },
+        { title: "Put the limit back", sql: "ALTER TABLE ...\n  ADD CONSTRAINT note_length\n  CHECK (char_length(note) <= 100)\n  NOT VALID;",
+          lines: ["Step 1 lost the limit. A rule on the column gives it back for new values at once and does not read the stored rows yet."] },
+        { title: "Test the rows already stored", sql: "ALTER TABLE ... VALIDATE CONSTRAINT\n  note_length;",
+          lines: ["Step 2 left the old rows unchecked. The database now checks each stored row against the rule while reads and writes go on. After it the limit holds for old and new rows."],
+          more: "Only this step lets other queries keep reading and writing meanwhile: a rule added without NOT VALID scans the whole table with every read and write blocked." },
+      ];
       return [
         ...head("Tables that already exist", "Mark a table that holds rows",
-          "A plain column that already holds data can be marked afterwards.", article25()),
-        el("div", { className: "row g-3" },
-          el("div", { className: "col-5" },
-            snippet("-- 1. change the type\nALTER TABLE ... ALTER COLUMN note\n  TYPE personal_text;\n\n-- 2. add the rule\nALTER TABLE ... ADD CONSTRAINT note_length\n  CHECK (char_length(note) <= 100)\n  NOT VALID;\n\n-- 3. validate the rule\nALTER TABLE ... VALIDATE CONSTRAINT\n  note_length;"),
+          "A field that already holds data can be marked without copying the table and without losing its old length limit.", article25()),
+        el("div", { className: "d-flex flex-wrap align-items-center gap-3 mb-3" },
+          actButton("Mark the column", async () => { memory.marked = await call("POST", "/api/mark-existing"); }),
+          el("div", { className: "d-flex flex-column" },
             note("A table of 50,000 rows, with a varchar(100) column, is made for this and removed again."),
-            actButton("Mark the column", async () => { memory.marked = await call("POST", "/api/mark-existing"); })),
-          el("div", { className: "col-7" },
-            ...(!result ? [quietText("Not run yet.")] : [
-              table(["Step", "Effect", "Time"], result.steps.map(s => el("tr", {},
-                el("td", { className: "small", textContent: s.statement.replace("mark_existing_demo", "...") }),
-                el("td", { className: "fw-bold " + (s.rewritten ? "text-danger-emphasis" : "text-success-emphasis"), textContent: "copied the table: " + (s.rewritten ? "yes" : "no") }),
-                el("td", { className: "text-nowrap", textContent: s.ms.toFixed(1) + " ms" })))),
-              note("A value of 150 characters is now refused: " + result.longValueError + "."),
-              note("The length limit moves into a rule on the column."),
-              note("The rule is added in step 2 without reading the old rows, and checked in step 3: only that check lets other queries keep reading and writing meanwhile."),
-            ]))),
+            note("A field whose old type had no limit needs step 1 only."))),
+        cards(3, ...steps.map((st, i) => card([stepBadge(i + 1), st.title], "h-100",
+          snippet(st.sql),
+          ...st.lines.map(t => el("p", { className: "mb-0", textContent: t })),
+          result ? el("p", { className: "mb-0 fw-bold " + (result.steps[i].rewritten ? "text-danger-emphasis" : "text-success-emphasis"),
+            textContent: "Copied the table: " + (result.steps[i].rewritten ? "yes" : "no") + ", " + result.steps[i].ms.toFixed(1) + " ms" }) : quietText("Not run yet."),
+          st.more ? fold(note(st.more)) : null))),
+        result ? el("div", { className: "alert alert-secondary small mt-3 mb-0", role: "note", textContent: "A value of 150 characters is now refused: " + result.longValueError + "." }) : null,
       ];
     },
   },
@@ -677,54 +692,59 @@ const SCENES = [
       const asOfDate = n => { const d = new Date(); d.setFullYear(d.getFullYear() + n); return d.toISOString().slice(0, 10); };
       const choices = [[0, "Today"], [1, "One year from now (demo aid)"], [3, "Three years from now (demo aid)"]];
       const years = Number(memory.asOfYears || 0);
-            const sample = run && run.tables.find(t => t.sample);
+      const sample = run && run.tables.find(t => t.sample);
       const changed = sample ? Object.keys(sample.sample.before).filter(k => JSON.stringify(sample.sample.before[k]) !== JSON.stringify(sample.sample.after[k])) : [];
       const unchanged = sample ? Object.keys(sample.sample.before).filter(k => !changed.includes(k)) : [];
-      const td = (v, cls) => el("td", { className: "py-0 small " + (cls || ""), textContent: v });
-      // A name may break only after an underscore, never inside a word.
-      const tdWords = v => el("td", { className: "py-0 small" }, ...v.split("_").flatMap((p, i) => i ? ["_", el("wbr"), p] : [p]));
+      const noDecision = r && el("p", { className: "mb-0" }, el("b", { textContent: "No decision yet: " }), r.noDecision.length ? r.noDecision.join(", ") + ": marked fields and no rule. The job reports it and touches nothing." : "none, every table with marked fields has a rule.");
+      const td = (v, cls) => el("td", { className: cls || "", textContent: v });
       return [
         ...head("Gap 4 · Deletion in time", "A period on the record, not on the field",
           "Personal data is kept no longer than needed. Removing data in time needs a rule the system can act on.", articleLink("GDPR Article 5(1)(e), storage limitation")),
-        r ? el("div", { className: "row g-2" },
-          el("div", { className: "col-3" }, card("The idea", "h-100",
-            el("ol", { className: "small ps-3 mb-0" },
-              el("li", { className: "mb-1", textContent: "When data is no longer needed, something has to remove it, and that needs a rule the system can act on." }),
-              el("li", { className: "mb-1", textContent: "A period written on each field cannot be acted on: a row would empty bit by bit." }),
-              el("li", { className: "mb-1", textContent: "So the period belongs to the record: the event that starts the clock (a work order is closed, a relation ends), how long to keep it after that, and one ending. Delete the row, or strip it: empty every personal field in one step and keep the rest." }),
-              el("li", { textContent: "The law and the customer agreement set the period, not a developer. Every period in this demo is invented." })))),
-          el("div", { className: "col-4" }, card("The rules as stored", "h-100",
-            table(["Table", "Starts at", "Period (invented)", "Then"], r.rules.map(x => el("tr", {},
-              tdWords(x.table), tdWords(x.startColumn), td(x.period, "text-nowrap"), td(x.ending, "text-nowrap"))), "small"),
-            note("A rule is refused when its table or start column does not exist, when the table has no marked field for the person the record is about, or when another job keeps its period. A row whose start event is empty is never touched: its clock has not started."),
-            note("A rule is a decision of the team, changed by a migration, not by the running application."),
-            note("A strip keeps the record's pointers to other records: a contact person still pointed at by a stripped work order stays held back until the team decides what releases it."),
-            el("p", { className: "small fw-bold mb-0", textContent: "No decision yet" }),
-            el("p", { className: "small mb-1", textContent: r.noDecision.length ? r.noDecision.join(", ") + ": marked fields and no rule. The job reports it and touches nothing." : "None: every table with marked fields has a rule." }),
-            ...r.keptElsewhere.map(k => note(k.table + " has no rule here: " + k.how + ".")))),
+        r ? el("div", { className: "row g-4" },
+          el("div", { className: "col-7" }, el("div", { className: "d-flex flex-column gap-3" },
+            card("The idea", "",
+              el("ol", { className: "ps-3 mb-0 d-flex flex-column gap-1" },
+                el("li", { textContent: "Removing data in time needs a rule the system can act on." }),
+                el("li", { textContent: "The period belongs to the record, not to each field: a start event, how long to keep it, one ending: delete or strip." }),
+                el("li", { textContent: "The law and the customer agreement set the period, not a developer. Every period here is invented." })),
+              fold(
+                el("p", { className: "mb-0", textContent: "When data is no longer needed, something has to remove it, and that needs a rule the system can act on." }),
+                el("p", { className: "mb-0", textContent: "A period written on each field cannot be acted on: a row would empty bit by bit." }),
+                el("p", { className: "mb-0", textContent: "So the period belongs to the record: the event that starts the clock (a work order is closed, a relation ends), how long to keep it after that, and one ending. Delete the row, or strip it: empty every personal field in one step and keep the rest." }),
+                el("p", { className: "mb-0", textContent: "The law and the customer agreement set the period, not a developer. Every period in this demo is invented." }))),
+            card("The rules as stored", "",
+              table(["Table", "Starts at", "Period (invented)", "Then"], r.rules.map(x =>
+                el("tr", {}, td(x.table, "text-nowrap"), td(x.startColumn, "text-nowrap"), td(x.period, "text-nowrap"), td(x.ending, "text-nowrap")))),
+              r.noDecision.length ? noDecision : null,
+              fold(
+                r.noDecision.length ? null : noDecision,
+                ...r.keptElsewhere.map(k => note(k.table + " has no rule here: " + k.how + ".")),
+                note("A rule is refused when its table or start column does not exist, when the table has no marked field for the person the record is about, or when another job keeps its period. A row whose start event is empty is never touched: its clock has not started."),
+                note("A rule is a decision of the team, changed by a migration, not by the running application."),
+                note("A strip keeps the record's pointers to other records: a contact person still pointed at by a stripped work order stays held back until the team decides what releases it."))))),
           el("div", { className: "col-5" }, card("The deletion job", "h-100",
-            el("div", { className: "d-flex gap-2 align-items-center mb-1" },
-              el("select", { id: "asOf", className: "form-select form-select-sm w-auto", disabled: busy, ariaLabel: "As of", onchange: e => { memory.asOfYears = e.target.value; render(); } },
+            el("div", { className: "d-flex flex-wrap gap-2 align-items-center" },
+              el("select", { id: "asOf", className: "form-select w-auto", disabled: busy, ariaLabel: "As of", onchange: e => { memory.asOfYears = e.target.value; render(); } },
                 ...choices.map(([n, text]) => el("option", { value: n, selected: n === years, textContent: text }))),
               actButton("Run the deletion job", async () => {
                 const y = Number(memory.asOfYears || 0);
                 memory.retained = await call("POST", "/api/retention/run" + (y ? "?asOf=" + asOfDate(y) : ""));
               })),
-            note("The button changes the made-up rows for real."),
+            note("The button changes the made-up rows for real. The job asks the marks which fields to empty; it names none."),
             ...(!run ? [quietText("Not run yet.")] : [
               table(["Table", "Past period", "Deleted", "Stripped", "Held back"], run.tables.map(t => el("tr", {},
                 td(t.table, "text-nowrap"), td(t.due), td(t.deleted), td(t.stripped), td(t.heldBack)))),
               ...run.tables.filter(t => t.heldBack > 0).map(t => note(plural(t.heldBack, "row", "rows") + " of " + t.table + " held back: still pointed at through " + t.heldBy.join(", ") + ".")),
-              run.tables.some(t => t.alreadyEmpty > 0) ? note("Already empty (stripped before, or never held one), so not touched: " + run.tables.filter(t => t.alreadyEmpty > 0).map(t => t.table + " " + t.alreadyEmpty).join(", ") + ".") : null,
               run.error ? note("The run stopped: " + run.error + ". The tables listed are finished; the failed table is unchanged. Run again to finish.") : run.tables.every(t => t.deleted + t.stripped === 0) ? note("Nothing was changed.") : null,
-              ...(sample ? [
-                el("p", { className: "small fw-bold mt-1 mb-0", textContent: "One stripped record: " + sample.table + ", row " + sample.sample.rowId }),
-                table(["Field", "Before", "After"], changed.map(k => el("tr", {},
-                  td(k, "text-nowrap"), td(sample.sample.before[k], "text-nowrap"), td(sample.sample.after[k], "text-nowrap")))),
-                note("Unchanged: " + unchanged.join(", ") + ". A marked field shows only whether it holds a value."),
-              ] : []),
-            ]),
-            note("The job asks the marks which fields to empty; it names none.")))) : waiting(),
+              run.tables.some(t => t.alreadyEmpty > 0) || sample ? fold(
+                run.tables.some(t => t.alreadyEmpty > 0) ? note("Already empty (stripped before, or never held one), so not touched: " + run.tables.filter(t => t.alreadyEmpty > 0).map(t => t.table + " " + t.alreadyEmpty).join(", ") + ".") : null,
+                ...(sample ? [
+                  el("p", { className: "fw-bold mb-0", textContent: "One stripped record: " + sample.table + ", row " + sample.sample.rowId }),
+                  table(["Field", "Before", "After"], changed.map(k => el("tr", {},
+                    td(k, "text-nowrap"), td(sample.sample.before[k], "text-nowrap"), td(sample.sample.after[k], "text-nowrap")))),
+                  note("Unchanged: " + unchanged.join(", ") + ". A marked field shows only whether it holds a value."),
+                ] : [])) : null,
+            ])))) : waiting(),
       ];
     },
   },
@@ -759,10 +779,9 @@ const SCENES = [
 function render() {
   const scene = SCENES[current];
   const shown = g => Boolean(g.fix ? state && state.applied.includes(g.fix) : g.seen && g.seen());
-  const done = g => g.label ? "alert-info" : "alert-success";
-  document.getElementById("strip").replaceChildren(...(scene.closing ? [] : GAPS).map((g, i) => el("li", { className: "col" }, el("div", {
-    className: "alert " + (shown(g) ? done(g) : "alert-secondary") + " small h-100 mb-0 py-1 px-2" + ([].concat(scene.gap).includes(i) ? " border-3 border-primary" : "") },
-    el("b", { textContent: (i + 1) + ". " + g.name + (shown(g) ? (g.label ? " · " + g.label : " ✓ shown") : "") })))));
+  document.getElementById("strip").replaceChildren(...(scene.closing ? [] : GAPS).map((g, i) => el("li", {}, el("span", {
+    className: "badge rounded-pill fw-normal " + ([].concat(scene.gap).includes(i) ? "text-bg-primary" : shown(g) ? (g.label ? "bg-info-subtle text-info-emphasis" : "bg-success-subtle text-success-emphasis") : "bg-body-secondary text-body-secondary"),
+    textContent: (i + 1) + ". " + g.name + (shown(g) ? (g.label ? " · " + g.label : " ✓ shown") : "") }))));
   document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean));
   document.getElementById("slide").textContent = "Scene " + (current + 1) + " of " + SCENES.length;
   document.getElementById("back").disabled = busy || current === 0;
@@ -783,6 +802,7 @@ async function work(fn) {
   busy = true;
   const status = document.getElementById("status");
   status.textContent = "";
+  status.hidden = true;
   render();
   try {
     await refresh();
@@ -790,6 +810,7 @@ async function work(fn) {
     await fn();
   } catch (err) {
     status.textContent = "That did not work: " + err.message;
+    status.hidden = false;
   }
   await refresh();
   busy = false;
