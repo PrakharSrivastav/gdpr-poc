@@ -3,7 +3,7 @@
 # Optional: CHECK_PRELUDE=<sql file> runs first in the same transaction; everything is rolled back.
 set -eu
 cd "$(dirname "$0")/.."
-allow=$(grep -v '^#' db/check/allowlist.txt | cut -d'|' -f1 | tr -d ' ' | grep -v '^$' | paste -sd, -)
+allow=$(grep -v '^ *#' db/check/allowlist.txt | cut -d'|' -f1 | tr -d ' ' | grep -v '^$' | paste -sd, -)
 out=$({
   echo "\\set allow '$allow'"
   echo "BEGIN;"
@@ -16,4 +16,4 @@ if [ -n "$out" ]; then
   echo "$out" | sed 's/^/  /'
   exit 1
 fi
-echo "CHECK OK: every text, bytea and json column carries a mark."
+echo "CHECK OK: every text, bytea and json column has a personal type with a subject, or the note personal=no."

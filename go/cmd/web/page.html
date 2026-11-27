@@ -3,217 +3,312 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Data protection by design: five gaps</title>
 <link rel="icon" href="data:,">
+<title>Data protection by design</title>
+<link rel="stylesheet" href="static/bootstrap.min.css">
 <style>
-  :root { color-scheme: light dark; --bg:#fff; --fg:#1a1a1a; --muted:#555; --line:#c8c8c8; --box:#f4f4f4; --accent:#1f4e99; --accent-fg:#fff; --error:#a40000; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg:#141414; --fg:#e8e8e8; --muted:#b0b0b0; --line:#444; --box:#1f1f1f; --accent:#8ab4f8; --accent-fg:#101010; --error:#ff8a80; }
-  }
-  body { margin:0 auto; max-width:60rem; padding:1rem; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, sans-serif; }
-  a { color:var(--accent); }
-  button { font:inherit; padding:.4rem .9rem; border:1px solid var(--line); border-radius:4px; background:var(--box); color:var(--fg); cursor:pointer; }
-  button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
-  button:disabled { opacity:.5; cursor:default; }
-  button[aria-current="step"] { outline:2px solid var(--accent); font-weight:bold; }
-  nav ol { display:flex; flex-wrap:wrap; gap:.5rem; padding:0; list-style:none; }
-  .law { border-left:3px solid var(--line); padding-left:.75rem; }
-  .actions, .pager { display:flex; flex-wrap:wrap; gap:.75rem; align-items:flex-start; margin:1rem 0; }
-  .action { display:flex; flex-direction:column; align-items:flex-start; max-width:18rem; }
-  .hint, .reason { font-size:.85rem; color:var(--muted); }
-  .block { margin:1rem 0; }
-  .block h3 { font-size:.95rem; margin:0 0 .25rem; }
-  pre { overflow-x:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:0; padding:.75rem; background:var(--box); border:1px solid var(--line); border-radius:4px; font-size:.85rem; }
-  .block.error h3 { color:var(--error); }
-  .block.error pre { border-color:var(--error); }
-  #status { min-height:1.5em; }
-  footer { margin-top:2rem; border-top:1px solid var(--line); font-size:.85rem; color:var(--muted); }
+  /* Text and spacing grow with the screen, so the slides can be read when projected. */
+  html { font-size:clamp(16px, 1.3vw, 28px); }
+  /* Bootstrap's own focus ring is too faint to see on a projector. */
+  .btn:focus-visible, .nav-link:focus-visible { outline:3px solid var(--bs-link-color); outline-offset:2px; }
 </style>
-</head>
-<body>
-<header>
-  <h1>Data protection by design: five gaps</h1>
-  <p>An invented field-service app with made-up data. Each output below is produced when you press the button.</p>
-  <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/25/adopted">Article 25(1) of the GDPR, data protection by design</a>, excerpt: "implement appropriate technical and organisational measures, such as pseudonymisation"</p>
-</header>
-
-<nav aria-label="Gaps">
-  <ol>
-    <li><button type="button" data-step="1">1<span id="done-1" hidden> done</span></button></li>
-    <li><button type="button" data-step="2">2<span id="done-2" hidden> done</span></button></li>
-    <li><button type="button" data-step="3">3</button></li>
-    <li><button type="button" data-step="4">4</button></li>
-    <li><button type="button" data-step="5">5</button></li>
-  </ol>
-</nav>
-<p id="status" role="status" aria-live="polite"></p>
-
-<main>
-  <section class="gap" data-gap="1">
-    <h2>Gap 1: We store too much about the signed-in user</h2>
-    <p>Every work order copies the e-mail and IP address of the user who created it. The record already names the user by id, the e-mail is on the user's own record, and nothing in this app reads the IP address. The columns are marked, so the column check is green: a mark says what a column holds, not whether it should exist. The two copies were added on purpose for this demo.</p>
-    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/5/adopted">Article 5(1)(c)</a>, excerpt: "adequate, relevant and limited to what is necessary in relation to the purposes for which they are processed"</p>
-    <div class="actions">
-      <div class="action">
-        <button type="button" data-action="about" disabled>Show what we store about users</button>
-      </div>
-      <div class="action">
-        <button type="button" data-action="minimise" class="primary" disabled>Run the cleanup job</button>
-      </div>
-      <div class="action">
-        <button type="button" data-action="userref" data-need="minimised" disabled>Try to store an e-mail as the user</button>
-        <span class="reason"></span>
-      </div>
-    </div>
-    <p><strong>Still not covered:</strong> Deciding whether a column is necessary stays a human task; nothing here finds the next unneeded copy. The old values leave the table file, but the database's change log and earlier backups can still hold them.</p>
-    <div class="output"></div>
-  </section>
-
-  <section class="gap" data-gap="2" hidden>
-    <h2>Gap 2: Contact data is unprotected</h2>
-    <p>Anyone who can read the tables reads e-mail addresses, phone numbers, home addresses and national ids as plain text. One column is even named "encrypted" and is not.</p>
-    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/32/adopted">Article 32(1)(a)</a>, excerpt: "the pseudonymisation and encryption of personal data"</p>
-    <div class="actions">
-      <div class="action">
-        <button type="button" data-action="prove" disabled>Try to read the data in clear</button>
-        <span class="hint">Reads every row with the application's database login</span>
-      </div>
-      <div class="action">
-        <button type="button" data-action="protect" data-need="minimised" class="primary" disabled>Run the encryption job</button>
-        <span class="reason"></span>
-      </div>
-      <div class="action">
-        <button type="button" data-action="masked" data-need="protected" disabled>List contacts (masked)</button>
-        <span class="reason"></span>
-      </div>
-      <div class="action">
-        <button type="button" data-action="reveal" data-need="protected" disabled>Reveal one phone number</button>
-        <span class="reason"></span>
-      </div>
-      <div class="action">
-        <button type="button" data-action="refusals" data-need="protected" disabled>Try forbidden writes and the wrong key</button>
-        <span class="reason"></span>
-      </div>
-    </div>
-    <p><strong>Still not covered:</strong> Names, free text and JSON are not encrypted. The local key service does not check who calls it: whoever reaches it can decrypt without an audit line. There is no sign-in and no rule for who may reveal. The database's change log, its server log and earlier backups can still hold clear values. You cannot search by e-mail or phone.</p>
-    <div class="output"></div>
-  </section>
-
-  <section class="gap" data-gap="3" hidden>
-    <h2>Gap 3: E-mail and IP addresses end up in logs</h2>
-    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/25/adopted">Article 25(2)</a>, excerpt: "only personal data which are necessary for each specific purpose of the processing are processed"</p>
-    <p>Not built yet.</p>
-  </section>
-
-  <section class="gap" data-gap="4" hidden>
-    <h2>Gap 4: Nothing deletes a person's data</h2>
-    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/5/adopted">Article 5(1)(e)</a>, excerpt: "kept in a form which permits identification of data subjects for no longer than is necessary"</p>
-    <p>Not built yet.</p>
-  </section>
-
-  <section class="gap" data-gap="5" hidden>
-    <h2>Gap 5: There is no proof of what was decided</h2>
-    <p class="law"><a href="https://www.legislation.gov.uk/eur/2016/679/article/5/adopted">Article 5(2)</a>, excerpt: "The controller shall be responsible for, and be able to demonstrate compliance with, paragraph 1"</p>
-    <p>Not built yet.</p>
-  </section>
-</main>
-
-<div class="pager">
-  <button type="button" id="back">Back</button>
-  <button type="button" id="next">Next gap</button>
-</div>
-
-<footer>
-  <p>Law excerpts from the UK National Archives copy of Regulation (EU) 2016/679 as originally adopted in the EU.</p>
-  <p>To start again, run: make demo</p>
-</footer>
-
 <script>
-  const gaps = document.querySelectorAll(".gap");
-  const statusLine = document.getElementById("status");
-  const notReady = "The database is not ready. Run: make demo";
-  const reasons = {
-    minimised: "Run the cleanup job in gap 1 first",
-    protected: "Run the encryption job first",
-  };
-  let current = 1;
-  let busy = false;
-  let state = null; // null until /state answers
+  // Bootstrap picks its colours from this attribute; it does not follow the system setting by itself.
+  // In the head, so a dark system never shows a light page first.
+  const darkSetting = matchMedia("(prefers-color-scheme: dark)");
+  const applyTheme = () => { document.documentElement.dataset.bsTheme = darkSetting.matches ? "dark" : "light"; };
+  darkSetting.addEventListener("change", applyTheme);
+  applyTheme();
+</script>
+</head>
+<body class="lh-sm d-flex flex-column min-vh-100">
+<header class="container-fluid px-4 pt-2"><ol id="strip" class="row row-cols-5 g-2 list-unstyled mb-0" aria-label="The five gaps"></ol></header>
+<main class="container-fluid px-4 pt-2 flex-grow-1">
+  <div id="scene"></div>
+  <p id="status" class="text-danger-emphasis fw-bold mt-1 mb-0" role="status" aria-live="polite"></p>
+</main>
+<nav class="container-fluid px-4 py-2 d-flex justify-content-between align-items-center gap-3">
+  <button id="back" class="btn btn-secondary text-nowrap flex-shrink-0">← Back</button>
+  <strong id="slide" class="fs-5 text-nowrap"></strong>
+  <small class="text-body-secondary text-center">Made-up data. To start over: <span class="text-nowrap">make demo</span></small>
+  <button id="next" class="btn btn-secondary text-nowrap flex-shrink-0">Next →</button>
+</nav>
 
-  function render() {
-    gaps.forEach(g => g.hidden = Number(g.dataset.gap) !== current);
-    document.querySelectorAll("[data-step]").forEach(b => {
-      b.disabled = busy;
-      if (Number(b.dataset.step) === current) b.setAttribute("aria-current", "step");
-      else b.removeAttribute("aria-current");
-    });
-    document.getElementById("back").disabled = busy || current === 1;
-    document.getElementById("next").disabled = busy || current === gaps.length;
-    document.querySelectorAll("[data-action]").forEach(b => {
-      const missing = Boolean(state && b.dataset.need && !state[b.dataset.need]);
-      b.disabled = busy || !state || missing;
-      const reason = b.parentElement.querySelector(".reason");
-      if (reason) reason.textContent = missing ? reasons[b.dataset.need] : "";
-    });
-    document.getElementById("done-1").hidden = !(state && state.minimised);
-    document.getElementById("done-2").hidden = !(state && state.protected);
-  }
+<script src="static/bootstrap.bundle.min.js"></script>
+<script>
+const GAPS = [
+  { name: "Who did it" },
+  { name: "Contact data of other people" },
+  { name: "Logs" },
+  { name: "Deletion in time" },
+  { name: "Showing what was decided" },
+];
+const LAW = "https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng";
 
-  async function refresh() {
-    try {
-      const res = await fetch("/state");
-      state = res.ok ? await res.json() : null;
-    } catch {
-      state = null;
-    }
-  }
+// The rule of db/check/unmarked.sql in short. It is a hand-written copy: change both together.
+const CHECK_RULE = `for each column (not partitions):
+  on the list of exceptions? pass
+  personal_* type?
+    note has subject=?     pass
+    otherwise              REPORT
+  array of personal_*?     REPORT
+  own type over text, JSON
+  or bytes (also via another
+  type or an array)?       REPORT
+  plain text, JSON or bytes?
+    note says personal=no? pass
+    otherwise              REPORT
+  anything else   not checked
 
-  function append(button, text, failed) {
-    const block = document.createElement("div");
-    block.className = failed ? "block error" : "block";
-    const title = document.createElement("h3");
-    title.textContent = (failed ? "Error: " : "") + button.textContent + ", " + new Date().toLocaleTimeString();
-    const pre = document.createElement("pre");
-    pre.textContent = text;
-    block.append(title, pre);
-    button.closest(".gap").querySelector(".output").append(block);
-  }
+anything reported?  FAIL`;
+const FIXES = `-- it is personal data
+ALTER TABLE contact_person
+  ALTER COLUMN nickname
+  TYPE personal_text;
+COMMENT ON COLUMN
+  contact_person.nickname
+  IS 'subject=contact';
 
-  async function run(button) {
-    if (busy) return;
-    busy = true;
-    statusLine.textContent = "Running: " + button.textContent;
-    render();
-    let outcome = "Finished: ";
-    try {
-      const res = await fetch("/run/" + button.dataset.action, { method: "POST" });
-      if (!res.ok) outcome = "Failed: ";
-      append(button, await res.text(), !res.ok);
-    } catch (err) {
-      outcome = "Failed: ";
-      append(button, String(err), true);
-    }
-    await refresh();
-    busy = false;
-    statusLine.textContent = state ? outcome + button.textContent : notReady;
-    render();
-  }
+-- or it is not
+COMMENT ON COLUMN
+  contact_person.nickname
+  IS 'personal=no';`;
+const PLAIN_TABLE = `CREATE TABLE contact_person (
+  id         bigint PRIMARY KEY,
+  full_name  text NOT NULL,
+  phone      text,
+  notes      text,
+  created_by text NOT NULL
+);`;
+const MARKED_TABLE = `CREATE TABLE contact_person (
+  id         bigint PRIMARY KEY,
+  full_name  personal_text NOT NULL,
+  phone      personal_text,
+  notes      personal_text,
+  created_by personal_actor NOT NULL
+);
+COMMENT ON COLUMN contact_person.full_name  IS 'subject=contact';
+COMMENT ON COLUMN contact_person.phone      IS 'subject=contact';
+COMMENT ON COLUMN contact_person.notes      IS 'subject=contact';
+COMMENT ON COLUMN contact_person.created_by IS 'subject=user';`;
+const MARKING_TYPES = [
+  { name: "personal_text", says: "Marks text about a person: a name, an e-mail, a note." },
+  { name: "personal_json", says: "Marks structured data (JSON) that may hold personal data." },
+  { name: "personal_actor", says: "Marks the user or program that acted: an id, never an e-mail or a name." },
+];
+const GO_SNIPPET = "FullName personal.Text";
+const KOTLIN_SNIPPET = `@Column(columnDefinition = "personal_text")
+@Convert(converter = PersonalTextConverter::class)
+var fullName: PersonalText`;
 
-  function show(n) {
-    current = n;
-    render();
-  }
+let state = null;      // /api/state, null while the database is not ready
+let current = 0;
+let busy = false;
+const memory = {};     // what this page has read or done, so that going back keeps it
 
-  document.querySelectorAll("[data-action]").forEach(b => b.addEventListener("click", () => run(b)));
-  document.querySelectorAll("[data-step]").forEach(b => b.addEventListener("click", () => show(Number(b.dataset.step))));
-  document.getElementById("back").addEventListener("click", () => show(current - 1));
-  document.getElementById("next").addEventListener("click", () => show(current + 1));
+// el builds an element. Text always goes in as text, never as markup.
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props || {});
+  node.append(...children.filter(c => c !== null && c !== false && c !== undefined));
+  return node;
+}
 
+async function call(method, url) {
+  const res = await fetch(url, { method });
+  const text = await res.text();
+  if (!res.ok) throw new Error(text);
+  return JSON.parse(text);
+}
+
+const code = text => el("code", { className: "text-reset", textContent: text });
+const snippet = (text, className) => el("pre", { className: "small border rounded p-2 mb-0 " + (className || "bg-body-tertiary"), textContent: text });
+const quietText = text => el("p", { className: "text-body-secondary mb-0", textContent: text });
+const waiting = () => quietText("Reading the database.");
+const note = text => el("p", { className: "small my-1", textContent: text });
+
+// head is the top of every scene: kicker, title, lead and an optional line under it.
+function head(kicker, title, lead, extra) {
+  return [el("p", { className: "small text-uppercase text-body-secondary mb-0", textContent: kicker }),
+    el("h1", { className: "h2 fw-bold mb-1", textContent: title }),
+    el("p", { className: "lead fw-normal mb-2", textContent: lead }), extra || null];
+}
+
+const article25 = () => el("p", { className: "small text-body-secondary mb-2" },
+  el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 25(1), data protection by design" }));
+
+// card is a Bootstrap card with a heading.
+const card = (title, className, ...children) => el("section", { className: "card " + className },
+  el("div", { className: "card-body py-2 px-3" }, el("h2", { className: "card-title h6 fw-bold", textContent: title }), ...children));
+
+function table(headings, rows, className) {
+  return el("table", { className: "table table-sm mb-0 " + (className || "") },
+    el("thead", {}, el("tr", {}, ...headings.map(h => el("th", { textContent: h, className: "py-0" })))),
+    el("tbody", {}, ...rows));
+}
+
+function actButton(label, fn) {
+  return el("button", { className: "btn btn-primary fw-semibold", textContent: label, disabled: busy, onclick: () => work(fn) });
+}
+
+// Each scene: gap (strip highlight), load (reads real data on entry) and draw.
+const SCENES = [
+  {
+    draw: () => [
+      ...head("Data protection by design", "One idea",
+        "A column is marked as personal when it is designed, and software acts on the mark."),
+      el("p", { className: "mb-2" }, "Five gaps are open for the marks to help with. The scenes take the idea first, then the gaps one at a time."),
+      el("ol", { className: "list-group list-unstyled gap-2 mb-2" }, ...GAPS.map((g, i) => el("li", { className: "list-group-item border rounded" },
+        el("div", { className: "row g-2 align-items-center" },
+          el("span", { className: "col-1 fs-4 fw-bold text-center", textContent: i + 1 }),
+          el("b", { className: "col", textContent: g.name }))))),
+      el("p", { className: "small mb-0" }, "The law text: ", el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: LAW })),
+    ],
+  },
+  {
+    draw: () => [
+      ...head("The starting point", "A table with no marks",
+        "Which of these columns hold data about a person?"),
+      el("div", { className: "row g-3" },
+        el("div", { className: "col-6" }, snippet(PLAIN_TABLE)),
+        el("div", { className: "col-6" },
+          el("p", { className: "fs-5 fw-bold mb-2", textContent: "The database cannot say." }),
+          el("p", { textContent: "Every column except id is text. The database stores all of them the same way, so nothing in it tells which columns are about a person." }),
+          el("p", { className: "mb-0", textContent: "Nothing runs on this slide." }))),
+    ],
+  },
+  {
+    draw: () => [
+      ...head("The mark", "The mark", "The same table, created with marking types and notes.", article25()),
+      el("div", { className: "row g-3" },
+        el("div", { className: "col-6" }, snippet(MARKED_TABLE)),
+        el("div", { className: "col-6" },
+          el("ul", { className: "list-unstyled mb-2" }, ...MARKING_TYPES.map(t => el("li", { className: "mb-1" },
+            el("code", { className: "fw-bold text-primary-emphasis", textContent: t.name }), " " + t.says))),
+          el("p", { className: "mb-2" }, "A column without personal data says so too: ", code("COMMENT ON COLUMN work_order.status IS 'personal=no'")),
+          el("h2", { className: "h6 fw-bold mb-1", textContent: "In Go" }), snippet(GO_SNIPPET),
+          el("h2", { className: "h6 fw-bold mt-2 mb-1", textContent: "In Kotlin" }), snippet(KOTLIN_SNIPPET))),
+      el("p", { className: "fw-semibold mt-2 mb-0", textContent: "A marking type changes nothing about how the value is stored, so a team can start today." }),
+    ],
+  },
+  {
+    gap: 4,
+    load: async () => { memory.inventory = await call("GET", "/api/inventory"); },
+    draw: () => [
+      ...head("Gap 5, in part · Showing what was decided", "One list",
+        "Every column marked as personal, with whose data it is, read from the catalogue, the database's own list of tables, columns and types."),
+      memory.inventory ? el("div", { className: "row g-3" },
+        el("div", { className: "col-5" },
+          el("h2", { className: "h6 fw-bold mb-1", textContent: "The query" }), snippet(memory.inventory.query),
+          note("The view behind it is built from pg_attribute, pg_class, pg_namespace, pg_type and pg_description.")),
+        el("div", { className: "col-7" },
+          table(["Table", "Column", "Kind", "Whose data"], memory.inventory.rows.map(r => el("tr", {},
+            ...[r.table, r.column, r.kind, r.subject].map(v => el("td", { className: "py-0 small", textContent: v }))))))) : waiting(),
+    ],
+  },
+  {
+    load: async () => { memory.change = (await call("GET", "/api/check/change")).sql; },
+    draw: () => {
+      const result = memory.checked;
+      const box = (width, title, ...children) => el("div", { className: width }, card(title, "h-100", ...children));
+      return [
+        ...head("The safety net", "The check", "The team can run a check that finds a new column with no decision.", article25()),
+        el("div", { className: "row g-2" },
+          box("col-4", "1. A developer's change",
+            memory.change ? snippet(memory.change.replace(" ADD COLUMN", "\n  ADD COLUMN")) : waiting(),
+            note("The database accepts this. It does not block it."),
+            actButton("Run the check on this change", async () => { memory.checked = await call("POST", "/api/check/demo"); }),
+            result && note("This was a test. Nothing was saved.")),
+          box("col-4", "2. How the check decides", snippet(CHECK_RULE),
+            note("It reads the catalogue, so it also sees the new one.")),
+          box("col-4", "3. Result",
+            !result ? quietText("Not run yet.") : snippet(
+              result.passed ? "CHECK OK" : "CHECK FAILED\n" + result.problems.map(p => p.column + "\n  " + p.problem.replace(": ", ":\n  ").replace(" has no", "\n  has no").replace(" and no", "\n  and no")).join("\n"),
+              result.passed ? "bg-success-subtle border-success" : "bg-danger-subtle border-danger text-danger-emphasis fw-bold"),
+            result && !result.passed && note("Two ways to fix it. The developer decides which:"),
+            result && !result.passed && snippet(FIXES))),
+      ];
+    },
+  },
+  {
+    draw: () => {
+      const result = memory.marked;
+      return [
+        ...head("Tables that already exist", "Mark a table that holds rows",
+          "A plain column that already holds data can be marked afterwards.", article25()),
+        el("div", { className: "row g-3" },
+          el("div", { className: "col-5" },
+            snippet("-- 1. change the type\nALTER TABLE ... ALTER COLUMN note\n  TYPE personal_text;\n\n-- 2. add the rule\nALTER TABLE ... ADD CONSTRAINT note_length\n  CHECK (char_length(note) <= 100)\n  NOT VALID;\n\n-- 3. validate the rule\nALTER TABLE ... VALIDATE CONSTRAINT\n  note_length;"),
+            note("A table of 50,000 rows, with a varchar(100) column, is made for this and removed again."),
+            actButton("Mark the column", async () => { memory.marked = await call("POST", "/api/mark-existing"); })),
+          el("div", { className: "col-7" },
+            ...(!result ? [quietText("Not run yet.")] : [
+              table(["Step", "Effect", "Time"], result.steps.map(s => el("tr", {},
+                el("td", { className: "small", textContent: s.statement.replace("mark_existing_demo", "...") }),
+                el("td", { className: "fw-bold " + (s.rewritten ? "text-danger-emphasis" : "text-success-emphasis"), textContent: "copied the table: " + (s.rewritten ? "yes" : "no") }),
+                el("td", { className: "text-nowrap", textContent: s.ms.toFixed(1) + " ms" })))),
+              note("A value of 150 characters is now refused: " + result.longValueError + "."),
+              note("The length limit moves into a rule on the column."),
+              note("The rule is added in step 2 without reading the old rows, and checked in step 3: only that check lets other queries keep reading and writing meanwhile."),
+            ]))),
+      ];
+    },
+  },
+];
+
+function render() {
+  const scene = SCENES[current];
+  document.getElementById("strip").replaceChildren(...GAPS.map((g, i) => el("li", { className: "col" }, el("div", {
+    className: "alert alert-secondary small h-100 mb-0 py-1 px-2" + (scene.gap === i ? " border-3 border-primary" : "") },
+    el("b", { textContent: (i + 1) + ". " + g.name })))));
+  document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean));
+  document.getElementById("slide").textContent = "Scene " + (current + 1) + " of " + SCENES.length;
+  document.getElementById("back").disabled = busy || current === 0;
+  document.getElementById("next").disabled = !canGoOn();
+}
+
+function canGoOn() {
+  return !busy && Boolean(state) && current < SCENES.length - 1;
+}
+
+async function refresh() {
+  try { state = await call("GET", "/api/state"); } catch { state = null; }
+}
+
+// work runs one step with the buttons locked and shows a failure in plain words.
+async function work(fn) {
+  if (busy) return;
+  busy = true;
+  const status = document.getElementById("status");
+  status.textContent = "";
   render();
-  refresh().then(() => {
-    if (!state) statusLine.textContent = notReady;
-    render();
-  });
+  try {
+    await refresh();
+    if (!state) throw new Error("The database is not ready. Run: make up, then reload this page.");
+    await fn();
+  } catch (err) {
+    status.textContent = "That did not work: " + err.message;
+  }
+  await refresh();
+  busy = false;
+  render();
+}
+
+function go(n) {
+  if (busy || n < 0 || n >= SCENES.length) return;
+  current = n;
+  work(SCENES[n].load || (async () => {}));
+}
+
+document.getElementById("back").addEventListener("click", () => go(current - 1));
+document.getElementById("next").addEventListener("click", () => { if (canGoOn()) go(current + 1); });
+document.addEventListener("keydown", e => {
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  // PageDown and PageUp are what a presentation clicker sends.
+  if ((e.key === "ArrowRight" || e.key === "PageDown") && canGoOn()) { e.preventDefault(); go(current + 1); }
+  if ((e.key === "ArrowLeft" || e.key === "PageUp") && !busy) { e.preventDefault(); go(current - 1); }
+});
+go(0);
 </script>
 </body>
 </html>

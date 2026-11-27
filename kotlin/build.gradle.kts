@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm") version "2.2.21"
+    kotlin("plugin.jpa") version "2.2.21"
     application
 }
 
@@ -8,7 +9,10 @@ repositories {
 }
 
 dependencies {
-    implementation("org.postgresql:postgresql:42.7.8")
+    implementation("org.hibernate.orm:hibernate-core:7.4.17.Final")
+    implementation("org.postgresql:postgresql:42.7.15")
+    // Hibernate reads and writes JSON columns through Jackson.
+    implementation("com.fasterxml.jackson.core:jackson-databind:2.20.1")
 }
 
 application {

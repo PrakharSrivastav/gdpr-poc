@@ -1,5 +1,7 @@
+.idea/
 .claude/
 .scratch/
+.playwright-mcp/
 go/bin/
 kotlin/build/
 kotlin/.gradle/

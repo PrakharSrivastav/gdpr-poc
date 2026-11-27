@@ -2,7 +2,7 @@
 # How long does the catalogue query take? Runs it 200 times in one session, prints count, average and max in ms.
 set -eu
 cd "$(dirname "$0")/.."
-allow=$(grep -v '^#' db/check/allowlist.txt | cut -d'|' -f1 | tr -d ' ' | grep -v '^$' | paste -sd, -)
+allow=$(grep -v '^ *#' db/check/allowlist.txt | cut -d'|' -f1 | tr -d ' ' | grep -v '^$' | paste -sd, -)
 q=$(grep -v '^--' db/check/unmarked.sql | tr '\n' ' ')
 {
   printf "%s\n" "\\set allow '$allow'"

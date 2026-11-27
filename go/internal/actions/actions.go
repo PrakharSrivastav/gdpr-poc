@@ -1,422 +1,323 @@
 // Package actions holds every demo action as a function that returns its result.
-// cmd/demo prints the results; another front end can call the same functions.
+// cmd/demo prints the results and cmd/web serves them.
 package actions
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"gdprpoc/internal/db"
-	"gdprpoc/internal/keyclient"
 	"gdprpoc/internal/personal"
 )
 
-// Querier is satisfied by *pgxpool.Pool and by pgx.Tx.
-type Querier interface {
+// querier is satisfied by *pgxpool.Pool, *pgx.Conn and pgx.Tx.
+type querier interface {
 	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
-	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
-	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
-
-// ---------- 1. inventory, read from the catalogue only ----------
 
 type InventoryRow struct {
-	Table, Column, Kind, Subject, Retention string
+	Table   string `json:"table"`
+	Column  string `json:"column"`
+	Kind    string `json:"kind"`
+	Subject string `json:"subject"`
 }
 
-func Inventory(ctx context.Context, q Querier) ([]InventoryRow, error) {
-	rows, err := q.Query(ctx, `SELECT table_name, column_name, kind, coalesce(subject,''), coalesce(retention,'')
-	                           FROM personal_data_inventory ORDER BY 1, 2`)
+// InventoryQuery is what Inventory runs; the view behind it reads only the catalogue.
+const InventoryQuery = "SELECT table_name, column_name, kind,\n       coalesce(subject, '') AS subject\nFROM personal_data_inventory\nORDER BY 1, 2;"
+
+func Inventory(ctx context.Context, q querier) ([]InventoryRow, error) {
+	rows, err := q.Query(ctx, InventoryQuery)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []InventoryRow
-	for rows.Next() {
-		var r InventoryRow
-		if err := rows.Scan(&r.Table, &r.Column, &r.Kind, &r.Subject, &r.Retention); err != nil {
-			return nil, err
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (InventoryRow, error) {
+		var x InventoryRow
+		err := r.Scan(&x.Table, &x.Column, &x.Kind, &x.Subject)
+		return x, err
+	})
+}
+
+type Problem struct {
+	Column  string `json:"column"`
+	Problem string `json:"problem"`
+}
+
+type CheckResult struct {
+	Passed   bool      `json:"passed"`
+	Problems []Problem `json:"problems"`
+}
+
+// allowList reads allowlist.txt the way scripts/check.sh does: the part before "|", comments skipped.
+func allowList(dbDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dbDir, "check", "allowlist.txt"))
+	if err != nil {
+		return "", err
+	}
+	var names []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
 		}
-		out = append(out, r)
+		names = append(names, strings.ReplaceAll(strings.SplitN(line, "|", 2)[0], " ", ""))
 	}
-	return out, rows.Err()
+	return strings.Join(names, ","), nil
 }
 
-func InventoryText(rows []InventoryRow) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "%-16s %-16s %-32s %-11s %s\n", "table", "column", "kind (domain)", "subject", "retention")
-	for _, r := range rows {
-		fmt.Fprintf(&b, "%-16s %-16s %-32s %-11s %s\n", r.Table, r.Column, r.Kind, r.Subject, r.Retention)
+func RunCheck(ctx context.Context, q querier, dbDir string) (CheckResult, error) {
+	allow, err := allowList(dbDir)
+	if err != nil {
+		return CheckResult{}, err
 	}
-	fmt.Fprintf(&b, "%d personal-data columns\n", len(rows))
-	return b.String()
+	sqlText, err := os.ReadFile(filepath.Join(dbDir, "check", "unmarked.sql"))
+	if err != nil {
+		return CheckResult{}, err
+	}
+	// The file is written for psql, which binds :'allow'; here the same value is bound as $1.
+	query := strings.ReplaceAll(string(sqlText), ":'allow'", "$1")
+	rows, err := q.Query(ctx, query, allow)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	problems, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Problem, error) {
+		var p Problem
+		err := r.Scan(&p.Column, &p.Problem)
+		return p, err
+	})
+	return CheckResult{Passed: len(problems) == 0, Problems: problems}, err
 }
 
-// ---------- 2. insert and read back through the generated code ----------
+// DemoChange is the SQL of db/demo/unmarked_column.sql without its comment lines.
+func DemoChange(dbDir string) (string, error) {
+	raw, err := os.ReadFile(filepath.Join(dbDir, "demo", "unmarked_column.sql"))
+	if err != nil {
+		return "", err
+	}
+	var keep []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if t := strings.TrimSpace(line); t != "" && !strings.HasPrefix(t, "--") {
+			keep = append(keep, line)
+		}
+	}
+	return strings.Join(keep, "\n"), nil
+}
+
+// inRolledBackTx runs fn in a transaction of the migration role and always rolls it back.
+func inRolledBackTx(ctx context.Context, migURL string, fn func(pgx.Tx) error) error {
+	conn, err := pgx.Connect(ctx, migURL)
+	if err != nil {
+		return err
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	// A schema change that waits behind a long query makes every later query wait too: give up instead.
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
+		return err
+	}
+	return fn(tx)
+}
+
+// CheckAfterDemoMigration applies the demo change as the migration role, runs the check, and rolls back.
+func CheckAfterDemoMigration(ctx context.Context, migURL, dbDir string) (CheckResult, error) {
+	change, err := DemoChange(dbDir)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	var res CheckResult
+	err = inRolledBackTx(ctx, migURL, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, change); err != nil {
+			return fmt.Errorf("the database refused the demo change: %w", err)
+		}
+		res, err = RunCheck(ctx, tx, dbDir)
+		return err
+	})
+	return res, err
+}
+
+type Step struct {
+	Statement string  `json:"statement"`
+	Rewritten bool    `json:"rewritten"`
+	Ms        float64 `json:"ms"`
+}
+
+type MarkResult struct {
+	Rows           int    `json:"rows"`
+	Steps          []Step `json:"steps"`
+	LongValueError string `json:"longValueError"`
+}
+
+// MarkExisting changes a column that holds rows, in a transaction that is rolled back. The rule is added
+// NOT VALID and validated in a second step: validation takes a lock that lets reads and writes go on.
+func MarkExisting(ctx context.Context, migURL string) (MarkResult, error) {
+	const rows = 50000
+	res := MarkResult{Rows: rows}
+	err := inRolledBackTx(ctx, migURL, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "CREATE TABLE mark_existing_demo (id int PRIMARY KEY, note varchar(100))"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO mark_existing_demo SELECT g, 'note ' || g FROM generate_series(1, $1) g", rows); err != nil {
+			return err
+		}
+		for _, stmt := range []string{
+			"ALTER TABLE mark_existing_demo ALTER COLUMN note TYPE personal_text",
+			"ALTER TABLE mark_existing_demo ADD CONSTRAINT note_length CHECK (char_length(note) <= 100) NOT VALID",
+			"ALTER TABLE mark_existing_demo VALIDATE CONSTRAINT note_length",
+		} {
+			var before, after *int64
+			if err := tx.QueryRow(ctx, "SELECT pg_relation_filenode('mark_existing_demo')::int8").Scan(&before); err != nil {
+				return err
+			}
+			start := time.Now()
+			if _, err := tx.Exec(ctx, stmt); err != nil {
+				return err
+			}
+			ms := float64(time.Since(start).Microseconds()) / 1000
+			if err := tx.QueryRow(ctx, "SELECT pg_relation_filenode('mark_existing_demo')::int8").Scan(&after); err != nil {
+				return err
+			}
+			res.Steps = append(res.Steps, Step{Statement: stmt, Rewritten: *before != *after, Ms: ms})
+		}
+		// A failed statement aborts the transaction, so the try runs in a savepoint.
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer sp.Rollback(ctx)
+		_, err = sp.Exec(ctx, "INSERT INTO mark_existing_demo VALUES (-1, repeat('x', 150))")
+		pgErr, ok := errors.AsType[*pgconn.PgError](err)
+		if !ok || pgErr.Code != "23514" {
+			return fmt.Errorf("a 150-character value was not refused by the rule: %v", err)
+		}
+		res.LongValueError = pgErr.Message
+		return nil
+	})
+	return res, err
+}
 
 type RoundTripResult struct {
-	Contact        db.ContactPerson
-	EmailEqual     bool
-	Technician     db.Technician
-	NationalIDSame bool
+	FullName  personal.Text
+	Email     personal.Text
+	CreatedBy personal.Actor
+	UpdatedBy personal.Actor // NULL in the database
+	Extra     personal.JSON
+	Same      bool // every value read back equals the value written
+	NullKept  bool // the NULL came back as a NULL
 }
 
+const (
+	writtenName  = "Pat Roundtrip"
+	writtenEmail = "pat.roundtrip@example.invalid"
+	writtenActor = "user:9001"
+	writtenExtra = `{"floor": 3}`
+)
+
 // RoundTrip writes and reads in a transaction that is rolled back, so the sample data stays the same.
-func RoundTrip(ctx context.Context, pool *pgxpool.Pool, keys keyclient.Client) (RoundTripResult, error) {
+func RoundTrip(ctx context.Context, pool *pgxpool.Pool) (RoundTripResult, error) {
 	var res RoundTripResult
 	tx, err := pool.Begin(ctx)
 	if err != nil {
 		return res, err
 	}
 	defer tx.Rollback(ctx)
-	q := db.New(tx)
 
-	email := personal.Email("pat.roundtrip@example.invalid")
-	emailEnc, err := keys.Encrypt(ctx, "email", []byte(email.Reveal()))
-	if err != nil {
-		return res, err
-	}
-	phoneEnc, err := keys.Encrypt(ctx, "phone", []byte("+00 555 0199"))
-	if err != nil {
-		return res, err
-	}
-	notes := personal.FreeText("written by the Go demo")
-	ins, err := q.InsertContactPerson(ctx, db.InsertContactPersonParams{
-		CustomerID: 1, FullName: personal.Name("Pat Roundtrip"), EmailEnc: emailEnc, PhoneEnc: phoneEnc, Notes: &notes,
-	})
+	var contactID int64
+	err = tx.QueryRow(ctx, `INSERT INTO contact_person (tenant_id, full_name, email, created_by, updated_by)
+	                        VALUES (1, $1, $2, $3, $4) RETURNING id`,
+		personal.NewText(writtenName), personal.NewText(writtenEmail), personal.NewActor(writtenActor), personal.Actor{}).Scan(&contactID)
 	if err != nil {
 		return res, fmt.Errorf("insert contact_person: %w", err)
 	}
-	res.Contact, err = q.GetContactPerson(ctx, ins.ID)
+	if _, err = tx.Exec(ctx, `INSERT INTO work_order (tenant_id, contact_person_id, title, status, extra, created_by)
+	                          VALUES (1, $1, 'Round trip', 'open', $2, $3)`,
+		contactID, personal.NewJSON(writtenExtra), personal.NewActor(writtenActor)); err != nil {
+		return res, fmt.Errorf("insert work_order: %w", err)
+	}
+	err = tx.QueryRow(ctx, "SELECT full_name, email, created_by, updated_by FROM contact_person WHERE id = $1", contactID).
+		Scan(&res.FullName, &res.Email, &res.CreatedBy, &res.UpdatedBy)
 	if err != nil {
 		return res, fmt.Errorf("read contact_person: %w", err)
 	}
-	back, err := keys.Decrypt(ctx, "email", res.Contact.EmailEnc)
-	if err != nil {
+	if err = tx.QueryRow(ctx, "SELECT extra FROM work_order WHERE contact_person_id = $1", contactID).Scan(&res.Extra); err != nil {
+		return res, fmt.Errorf("read work_order: %w", err)
+	}
+	res.NullKept = res.UpdatedBy.IsNull()
+	var extra, written any
+	if err := json.Unmarshal([]byte(res.Extra.Reveal()), &extra); err != nil {
 		return res, err
 	}
-	res.EmailEqual = string(back) == email.Reveal()
-
-	skills := `["demo"]`
-	nid, err := keys.Encrypt(ctx, "national_id", []byte("FAKE-ID-0900"))
-	if err != nil {
-		return res, err
-	}
-	addr, err := keys.Encrypt(ctx, "address", []byte("3 Fictional Street, Nowhere"))
-	if err != nil {
-		return res, err
-	}
-	techIn, err := q.InsertTechnician(ctx, db.InsertTechnicianParams{
-		EmployeeCode: "T-900", FullName: personal.Name("Lee Roundtrip"), HomeAddressEnc: addr,
-		NationalIDEnc: nid, Skills: &skills,
-	})
-	if err != nil {
-		return res, fmt.Errorf("insert technician (bytea domain): %w", err)
-	}
-	res.Technician = techIn
-	res.NationalIDSame = bytes.Equal(techIn.NationalIDEnc, nid)
+	_ = json.Unmarshal([]byte(writtenExtra), &written) // jsonb does not keep the spacing, so compare the content
+	res.Same = res.FullName.Reveal() == writtenName && res.Email.Reveal() == writtenEmail &&
+		res.CreatedBy.Reveal() == writtenActor && fmt.Sprint(extra) == fmt.Sprint(written)
 	return res, nil
 }
 
 func (r RoundTripResult) Text() string {
-	return fmt.Sprintf("contact_person read back as %T fields: FullName=%T EmailEnc=%T\n"+
-		"  printed with %%v: %v\n"+
-		"  email encrypted, stored, read and decrypted to the same value: %v\n"+
-		"technician bytea domain column: type %T, bytes survived: %v\n"+
+	return fmt.Sprintf("read back as personal.Text, personal.JSON and personal.Actor; printed with %%v: %v %v %v %v\n"+
+		"every value equals the value written: %v\n"+
+		"a NULL column comes back as a NULL: %v\n"+
 		"(the transaction is rolled back, the sample data is unchanged)\n",
-		r.Contact, r.Contact.FullName, r.Contact.EmailEnc, r.Contact.FullName, r.EmailEqual,
-		r.Technician.NationalIDEnc, r.NationalIDSame)
+		r.FullName, r.Email, r.CreatedBy, r.Extra, r.Same, r.NullKept)
 }
 
-// ---------- 3. logging, masked by the marks ----------
-
-// Masker knows which table.column pairs are personal. It is built from the catalogue and nothing else.
-type Masker map[string]bool
-
-func NewMasker(inv []InventoryRow) Masker {
-	m := Masker{}
-	for _, r := range inv {
-		m[r.Table+"."+r.Column] = true
-	}
-	return m
+type logged struct {
+	Tenant    int64
+	FullName  personal.Text
+	Email     personal.Text
+	CreatedBy personal.Actor
+	Extra     personal.JSON
 }
 
-func (m Masker) Row(table string, row map[string]any) map[string]any {
-	out := make(map[string]any, len(row))
-	for k, v := range row {
-		if m[table+"."+k] && v != nil {
-			out[k] = "***"
-		} else {
-			out[k] = v
-		}
-	}
-	return out
-}
-
-// MaskedLogging returns the log lines it wrote, so the caller can show them.
+// MaskedLogging logs one real contact three ways and returns the lines. It fails when a line holds a value.
 func MaskedLogging(ctx context.Context, pool *pgxpool.Pool) (string, error) {
-	inv, err := Inventory(ctx, pool)
+	var row logged
+	err := pool.QueryRow(ctx, `SELECT c.tenant_id, c.full_name, c.email, c.created_by, w.extra
+	                           FROM contact_person c JOIN work_order w ON w.contact_person_id = c.id
+	                           WHERE w.extra IS NOT NULL ORDER BY c.id LIMIT 1`).
+		Scan(&row.Tenant, &row.FullName, &row.Email, &row.CreatedBy, &row.Extra)
 	if err != nil {
 		return "", err
 	}
-	masker := NewMasker(inv)
-
-	rows, err := pool.Query(ctx, "SELECT * FROM contact_person ORDER BY id LIMIT 1")
-	if err != nil {
-		return "", err
-	}
-	raw, err := pgx.CollectOneRow(rows, pgx.RowToMap)
-	if err != nil {
-		return "", err
-	}
-
 	var buf bytes.Buffer
-	opts := &slog.HandlerOptions{ReplaceAttr: func(g []string, a slog.Attr) slog.Attr {
+	noTime := &slog.HandlerOptions{ReplaceAttr: func(g []string, a slog.Attr) slog.Attr {
 		if a.Key == slog.TimeKey && len(g) == 0 {
 			return slog.Attr{}
 		}
 		return a
 	}}
-	text := slog.New(slog.NewTextHandler(&buf, opts))
-	jsonl := slog.New(slog.NewJSONHandler(&buf, opts))
-
-	buf.WriteString("-- A. catalogue-driven mask: the log code names no column, the marks decide\n")
-	jsonl.Info("contact_person row", "row", masker.Row("contact_person", raw))
-
-	buf.WriteString("-- B. typed values from the generated code: the Go type masks itself\n")
-	one, err := db.New(pool).GetContactPerson(ctx, raw["id"].(int64))
+	buf.WriteString("slog JSON handler:  ")
+	slog.New(slog.NewJSONHandler(&buf, noTime)).Info("contact", "row", row, "full_name", row.FullName)
+	buf.WriteString("slog text handler:  ")
+	slog.New(slog.NewTextHandler(&buf, noTime)).Info("contact", "row", row, "full_name", row.FullName)
+	asJSON, err := json.Marshal(row)
 	if err != nil {
 		return "", err
 	}
-	text.Info("typed attrs", "full_name", one.FullName, "email", one.EmailEnc, "customer_id", one.CustomerID)
-	jsonl.Info("typed attrs", "full_name", one.FullName, "email", one.EmailEnc, "customer_id", one.CustomerID)
+	fmt.Fprintf(&buf, "encoding/json:      %s\n", asJSON)
+	fmt.Fprintf(&buf, "fmt %%v %%+v %%#v %%s:  %v | %+v | %#v | %s\n", row.Email, row.Email, row.Email, row.Email)
 
-	buf.WriteString("-- C. whole struct, text handler (fmt calls String() on the fields)\n")
-	text.Info("whole struct", "row", one)
-
-	buf.WriteString("-- D. whole struct, JSON handler: KNOWN LIMIT, encoding/json ignores String() and LogValue()\n")
-	jsonl.Info("whole struct", "row", one)
-	return buf.String(), nil
-}
-
-// ---------- 4a. second hook: everything we hold about one person ----------
-
-type Statement struct {
-	SQL   string
-	Args  []any
-	Rows  []map[string]any
-	Table string
-}
-
-// PersonReport finds the personal columns of rootTable and of every table that has a foreign key to it,
-// all from the catalogue, builds one SELECT per table, prints and runs them.
-func PersonReport(ctx context.Context, q Querier, rootTable string, id int64) ([]Statement, error) {
-	inv, err := Inventory(ctx, q)
-	if err != nil {
-		return nil, err
+	out := buf.String()
+	for _, secret := range []string{row.FullName.Reveal(), row.Email.Reveal(), row.CreatedBy.Reveal(), row.Extra.Reveal()} {
+		if secret != "" && strings.Contains(out, secret) {
+			return out, errors.New("a log line holds a personal value")
+		}
 	}
-	cols := map[string][]string{}
-	for _, r := range inv {
-		cols[r.Table] = append(cols[r.Table], r.Column)
-	}
-	type target struct{ table, where string }
-	targets := []target{{rootTable, "id"}}
-	rows, err := q.Query(ctx, `
-		SELECT c.relname::text, a.attname::text
-		FROM pg_constraint k
-		JOIN pg_class c ON c.oid = k.conrelid
-		JOIN pg_class r ON r.oid = k.confrelid AND r.relname = $1
-		JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'field_service'
-		JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = k.conkey[1]
-		WHERE k.contype = 'f' ORDER BY 1`, rootTable)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var t, c string
-		if err := rows.Scan(&t, &c); err != nil {
-			return nil, err
-		}
-		targets = append(targets, target{t, c})
-	}
-	rows.Close()
-
-	var out []Statement
-	for _, t := range targets {
-		if len(cols[t.table]) == 0 {
-			continue
-		}
-		quoted := make([]string, len(cols[t.table]))
-		for i, c := range cols[t.table] {
-			quoted[i] = pgx.Identifier{c}.Sanitize()
-		}
-		st := Statement{Table: t.table, Args: []any{id},
-			SQL: fmt.Sprintf("SELECT id, %s FROM %s WHERE %s = $1", strings.Join(quoted, ", "),
-				pgx.Identifier{t.table}.Sanitize(), pgx.Identifier{t.where}.Sanitize())}
-		r, err := q.Query(ctx, st.SQL, st.Args...)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", st.SQL, err)
-		}
-		st.Rows, err = pgx.CollectRows(r, pgx.RowToMap)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, st)
+	if !strings.Contains(out, "***") {
+		return out, errors.New("no log line holds the mask")
 	}
 	return out, nil
-}
-
-func PersonReportText(rootTable string, id int64, sts []Statement) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "everything we hold about %s id=%d (statements are generated from the catalogue)\n", rootTable, id)
-	for _, s := range sts {
-		fmt.Fprintf(&b, "  %s   -- $1=%d\n    -> %d row(s)\n", s.SQL, id, len(s.Rows))
-	}
-	return b.String()
-}
-
-// ---------- 4b. second hook: columns due for deletion ----------
-
-type Due struct {
-	Table, Column, Subject, Retention string
-	Interval                          string
-	CountSQL, EraseSQL                string
-	Count                             int64
-}
-
-var retentionRe = regexp.MustCompile(`^(\d+)([dmy])$`)
-
-func retentionInterval(s string) (string, error) {
-	m := retentionRe.FindStringSubmatch(s)
-	if m == nil {
-		return "", fmt.Errorf("retention %q is not <n>d, <n>m or <n>y", s)
-	}
-	unit := map[string]string{"d": "days", "m": "months", "y": "years"}[m[2]]
-	return m[1] + " " + unit, nil
-}
-
-// DeletionDue counts, per personal column, the rows older than the retention in the column's mark.
-// Convention of this schema: the age clock is the created_at column of the same table.
-// It runs the count and only prints the erase statement.
-func DeletionDue(ctx context.Context, q Querier) ([]Due, error) {
-	inv, err := Inventory(ctx, q)
-	if err != nil {
-		return nil, err
-	}
-	var out []Due
-	for _, r := range inv {
-		iv, err := retentionInterval(r.Retention)
-		if err != nil {
-			return nil, fmt.Errorf("%s.%s: %w", r.Table, r.Column, err)
-		}
-		t, c := pgx.Identifier{r.Table}.Sanitize(), pgx.Identifier{r.Column}.Sanitize()
-		d := Due{Table: r.Table, Column: r.Column, Subject: r.Subject, Retention: r.Retention, Interval: iv,
-			CountSQL: fmt.Sprintf("SELECT count(*) FROM %s WHERE %s IS NOT NULL AND created_at < now() - interval '%s'", t, c, iv),
-			EraseSQL: fmt.Sprintf("UPDATE %s SET %s = NULL WHERE created_at < now() - interval '%s'", t, c, iv)}
-		if err := q.QueryRow(ctx, d.CountSQL).Scan(&d.Count); err != nil {
-			return nil, fmt.Errorf("%s: %w", d.CountSQL, err)
-		}
-		out = append(out, d)
-	}
-	return out, nil
-}
-
-func DeletionDueText(ds []Due) string {
-	var b strings.Builder
-	for _, d := range ds {
-		if d.Count == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "%d row(s) past retention %s: %s.%s\n    count: %s\n    would run: %s\n",
-			d.Count, d.Retention, d.Table, d.Column, d.CountSQL, d.EraseSQL)
-	}
-	if b.Len() == 0 {
-		return "nothing is past its retention\n"
-	}
-	b.WriteString("(only the counts were executed; nothing is erased)\n")
-	return b.String()
-}
-
-// ---------- 5. the unmarked-column check ----------
-
-type CheckResult struct {
-	Offenders []string
-}
-
-func (c CheckResult) OK() bool { return len(c.Offenders) == 0 }
-
-func (c CheckResult) Text() string {
-	if c.OK() {
-		return "CHECK OK: every text, bytea and json column carries a mark.\n"
-	}
-	return "CHECK FAILED. Columns without a decision:\n  " + strings.Join(c.Offenders, "\n  ") + "\n"
-}
-
-// RunCheck runs the same SQL file and allow-list as scripts/check.sh. dbDir holds the check folder.
-func RunCheck(ctx context.Context, q Querier, dbDir string) (CheckResult, error) {
-	sqlText, err := os.ReadFile(filepath.Join(dbDir, "check", "unmarked.sql"))
-	if err != nil {
-		return CheckResult{}, err
-	}
-	list, err := os.ReadFile(filepath.Join(dbDir, "check", "allowlist.txt"))
-	if err != nil {
-		return CheckResult{}, err
-	}
-	var allow []string
-	for _, line := range strings.Split(string(list), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		allow = append(allow, strings.TrimSpace(strings.SplitN(line, "|", 2)[0]))
-	}
-	stmt := strings.ReplaceAll(string(sqlText), ":'allow'", "$1")
-	stmt = strings.TrimRight(strings.TrimSpace(stmt), ";")
-	rows, err := q.Query(ctx, stmt, strings.Join(allow, ","))
-	if err != nil {
-		return CheckResult{}, err
-	}
-	defer rows.Close()
-	var res CheckResult
-	for rows.Next() {
-		var col, problem string
-		if err := rows.Scan(&col, &problem); err != nil {
-			return res, err
-		}
-		res.Offenders = append(res.Offenders, col+" : "+problem)
-	}
-	return res, rows.Err()
-}
-
-// CheckAfterDemoMigration applies db/demo/unmarked_column.sql in a transaction as the migration role,
-// runs the check, and rolls the transaction back.
-func CheckAfterDemoMigration(ctx context.Context, migratorURL, dbDir string) (CheckResult, error) {
-	conn, err := pgx.Connect(ctx, migratorURL)
-	if err != nil {
-		return CheckResult{}, err
-	}
-	defer conn.Close(ctx)
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return CheckResult{}, err
-	}
-	defer tx.Rollback(ctx)
-	ddl, err := os.ReadFile(filepath.Join(dbDir, "demo", "unmarked_column.sql"))
-	if err != nil {
-		return CheckResult{}, err
-	}
-	if _, err := tx.Exec(ctx, string(ddl)); err != nil {
-		return CheckResult{}, err
-	}
-	return RunCheck(ctx, tx, dbDir)
 }

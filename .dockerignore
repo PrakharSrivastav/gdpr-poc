@@ -2,3 +2,5 @@
 kotlin/build
 kotlin/.gradle
 .git
+.idea
+.claude
