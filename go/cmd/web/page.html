@@ -107,22 +107,19 @@ COMMENT ON COLUMN contact_person.phone      IS 'subject=contact';
 COMMENT ON COLUMN contact_person.notes      IS 'subject=contact';
 COMMENT ON COLUMN contact_person.created_by IS 'subject=user';`;
 const MARKING_TYPES = [
-  { name: "personal_text", says: "Marks text about a person: a name, an e‑mail, a note." },
-  { name: "personal_json", says: "Marks structured data (JSON) that may hold personal data." },
-  { name: "personal_actor", says: "Marks the user or program that acted: an id is expected." },
-];
-// The four answers of the scene "The mark". Go demo and Kotlin demo are the proof: make go-demo, make kotlin-demo.
-const CHANGE_FIRST = [
-  ["a", "Code that writes its own SQL: yes. A marked column is still text, so plain strings keep working; typed marks can follow, field by field. (Go demo)"],
-  ["b", "Code that checks its classes against the database at start-up, such as Hibernate with validation: one annotation per marked field, in the same release. (Kotlin demo)"],
-  ["c", "A length limit on the old type, such as 100 characters, is not carried by the marking type: keep it with a rule on the column."],
-  ["d", "Only the plain marks are free. A rule on a type (no e-mail in who-did-it fields, the encrypted type) needs its conversion first."],
+  { name: "personal_text", under: "text", says: "Marks text about a person: a name, an e‑mail, a note." },
+  { name: "personal_json", under: "jsonb", says: "Marks structured data (JSON) that may hold personal data." },
+  { name: "personal_actor", under: "text", says: "Marks the user or program that acted: an id is expected." },
 ];
 // The web server cannot run Kotlin: the lines below are what make kotlin-demo prints in its step b and b2.
 const KOTLIN_FIRST = `before  @Column(name = "full_name") var fullName: String
 after   @Column(name = "full_name",
                 columnDefinition = "personal_text") var fullName: String`;
 const KOTLIN_REFUSAL = "Start-up refuses the first: Schema validation: wrong column type encountered in column [full_name] in table [contact_person]; found [personal_text (Types#DISTINCT)], but expecting [varchar(255) (Types#VARCHAR)]";
+const CAVEATS = [
+  "A length limit of the old type, such as 100 characters, is not carried by the marking type: keep it with a rule on the column (the scene \"Tables that already exist\" shows how).",
+  "A rule on a type (no e-mail in who-did-it fields, the encrypted type) changes what can be saved and needs its conversion first.",
+];
 const GO_SNIPPET = "FullName personal.Text";
 const KOTLIN_SNIPPET = `@Column(columnDefinition = "personal_text")
 @Convert(converter = PersonalTextConverter::class)
@@ -273,27 +270,35 @@ const SCENES = [
       const plain = memory.plain;
       const table = snippet(MARKED_TABLE);
       table.style.fontSize = "0.72em"; // the longest line must fit the column with no sideways scroll
+      table.style.padding = ".25rem .5rem";
+      const small = (pre, size) => { pre.style.fontSize = size || "0.75em"; pre.style.padding = ".25rem .5rem"; return pre; };
+      const step = (n, title) => el("h2", { className: "h6 fw-bold mb-1" }, el("span", { className: "badge text-bg-primary me-2", textContent: n }), title);
       return [
-        ...head("The mark", "The mark", "The same table, created with marking types and notes.", article25()),
+        ...head("The mark", "The mark", "Make the types, use them in the table, carry the mark into the code. Proof: make go-demo, make kotlin-demo."),
         el("div", { className: "row g-3" },
-          el("div", { className: "col-5" }, table),
+          el("div", { className: "col-5" },
+            step(1, "Create the marking types"),
+            el("ul", { className: "list-unstyled mb-1" }, ...MARKING_TYPES.map(t => el("li", { className: "mb-1" },
+              el("div", {}, el("code", { className: "fw-bold text-primary-emphasis", textContent: "CREATE DOMAIN " + t.name + " AS " + t.under + ";" })),
+              el("div", { className: "small", textContent: t.says })))),
+            el("p", { className: "small mb-2", textContent: "A marking type is still text (or JSON) underneath: storage does not change." }),
+            step(2, "Use them when a table is designed"), table,
+            el("p", { className: "small mt-1 mb-0" }, "subject= says whose data it is. Not personal: ", code("COMMENT ON COLUMN work_order.status IS 'personal=no'")),
+            el("p", { className: "small text-body-secondary mb-0" }, el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 25(1), data protection by design" }))),
           el("div", { className: "col-7" },
-            el("ul", { className: "list-unstyled mb-2" }, ...MARKING_TYPES.map(t => el("li", { className: "mb-1" },
-              el("code", { className: "fw-bold text-primary-emphasis", textContent: t.name }), " " + t.says))),
-            el("p", { className: "mb-2" }, "Without personal data: ", code("COMMENT ON COLUMN work_order.status IS 'personal=no'")),
-            el("div", { className: "row g-2" },
-              el("div", { className: "col-4" }, el("h2", { className: "h6 fw-bold mb-1", textContent: "In Go" }), snippet(GO_SNIPPET)),
-              el("div", { className: "col-8" }, el("h2", { className: "h6 fw-bold mb-1", textContent: "In Kotlin" }), snippet(KOTLIN_SNIPPET))))),
-        card("Can the database change first? Proof: make go-demo and make kotlin-demo", "mt-2",
-          el("ul", { className: "list-unstyled small mb-1" }, ...CHANGE_FIRST.map(([k, t]) => el("li", {}, el("b", { textContent: k + ". " }), t))),
-          el("div", { className: "row g-3" },
-            el("div", { className: "col-5" },
-              actButton("Try plain Go code on a marked field", async () => { memory.plain = await call("POST", "/api/plain-go"); }),
-              !plain ? quietText("Not run yet. It runs in a transaction that is rolled back.") : [
-                note("No type of the code, only plain strings. Read back: " + plain[0].read + "."),
-                note("After an UPDATE: " + plain[0].afterUpdate + ". JSON as a string: " + plain[0].extra + ". Same as written, both query modes: " + (plain.every(m => m.same) ? "yes" : "NO") + "."),
-              ]),
-            el("div", { className: "col-7" }, snippet(KOTLIN_FIRST), note(KOTLIN_REFUSAL)))),
+            step(3, "Carry the mark into the code"),
+            el("p", { className: "small mb-1" }, el("b", { textContent: "Go" }), ", code that writes its own SQL: the database can change first, because plain strings keep working."),
+            el("div", {}, actButton("Try plain Go code on a marked field", async () => { memory.plain = await call("POST", "/api/plain-go"); })),
+            !plain ? quietText("Not run yet. It runs in a transaction that is rolled back.") : [
+              note("No type of the code, only plain strings. Read back: " + plain[0].read + "."),
+              note("After an UPDATE: " + plain[0].afterUpdate + ". JSON as a string: " + plain[0].extra + ". Same as written, both query modes: " + (plain.every(m => m.same) ? "yes" : "NO") + "."),
+            ],
+            el("div", { className: "small d-flex flex-wrap align-items-center gap-2 mt-1" }, "Then, field by field, give the field the type:", small(snippet(GO_SNIPPET), "0.85em"), "It prints ***."),
+            el("p", { className: "small mt-2 mb-1" }, el("b", { textContent: "Kotlin" }), ", code that checks its classes against the database at start-up, such as Hibernate with validation: ",
+              el("b", { textContent: "one annotation per marked field, in the SAME RELEASE as the database change." })),
+            small(snippet(KOTLIN_FIRST)), note(KOTLIN_REFUSAL),
+            el("p", { className: "small mt-1 mb-1", textContent: "The field may stay a String. Later, the wrapper type with its converter:" }), small(snippet(KOTLIN_SNIPPET)))),
+        el("p", { className: "small mt-2 mb-0" }, el("b", { textContent: "Caveats. " }), CAVEATS.join(" ")),
       ];
     },
   },
