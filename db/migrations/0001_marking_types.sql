@@ -8,4 +8,4 @@ CREATE DOMAIN personal_json AS jsonb;
 COMMENT ON DOMAIN personal_json IS 'Marks structured data (JSON) that may hold personal data.';
 
 CREATE DOMAIN personal_actor AS text;
-COMMENT ON DOMAIN personal_actor IS 'Marks the user or program that acted: an id, never an e-mail or a name.';
+COMMENT ON DOMAIN personal_actor IS 'Marks the user or program that acted: an id is expected. The rule added by the gap 1 job refuses a value with an @; a name is not checked.';

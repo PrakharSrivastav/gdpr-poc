@@ -16,11 +16,14 @@ make demo            # fresh start: deletes the demo data, builds, creates the d
 make check           # passes: every text, bytea and json column has a decision
 make demo-unmarked   # adds a column with no decision, shows the check fail, undoes it
 make go-demo         # Go demo: inventory, round trip, masked logging, the check; exits 0 when all behaves as expected
+make gap1            # gap 1 job in three steps: add the rule "no value with an @", replace each e-mail in a who-did-it column by the user's id, validate the rule; prints a report
 make kotlin-demo     # the same idea in Kotlin; the first run downloads Gradle and takes a few minutes
 make check-timing    # time of the check query
 ```
 
-The web page with six scenes is at http://127.0.0.1:55480 (this computer only).
+The web page with eight scenes is at http://127.0.0.1:55480 (this computer only). Scenes 7 and 8 run the same conversion as `make gap1`.
+The conversion asks a small stand-in for a user store (the `userstore` service) for the id of each e-mail. It is reachable only from inside the compose network.
+Each step of `make gap1` is its own transaction. If the user store is stopped, or an e-mail belongs to two users, the job stops after the first step: the rule is in place (it only refuses new e-mails) and no stored value has changed. Start the store or fix the cause and run `make gap1` again: it finishes what is left. A run after the last step says it is already done.
 
 ## Other commands
 
@@ -29,6 +32,7 @@ The web page with six scenes is at http://127.0.0.1:55480 (this computer only).
 | `make up` | build and start the containers again, keeps the data; needed after an edit of the page or the Go code |
 | `make provision` | create the database, roles and schema (once) |
 | `make migrate` | apply the migrations that are not applied yet; a migration that fails is not applied at all |
+| `make kotlin-demo` | after `make gap1` it also shows the database refusing an e-mail as `createdBy` |
 
 ## Stop
 

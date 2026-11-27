@@ -21,20 +21,69 @@ func main() {
 	}
 }
 
-func run() error {
-	ctx := context.Background()
-	var missing []string
-	get := func(k string) string {
+// env returns the value of each variable, or an error naming the ones that are not set.
+func env(keys ...string) ([]string, error) {
+	var vals, missing []string
+	for _, k := range keys {
 		v := os.Getenv(k)
 		if v == "" {
 			missing = append(missing, k)
 		}
-		return v
+		vals = append(vals, v)
 	}
-	dbURL, migURL, dbDir := get("DATABASE_URL"), get("MIGRATOR_URL"), get("DB_DIR")
 	if len(missing) > 0 {
-		return fmt.Errorf("set these environment variables: %s", strings.Join(missing, ", "))
+		return nil, fmt.Errorf("set these environment variables: %s", strings.Join(missing, ", "))
 	}
+	return vals, nil
+}
+
+// gap1 runs the conversion of the who-did-it columns and prints the report.
+func gap1() error {
+	ctx := context.Background()
+	v, err := env("MIGRATOR_URL", "DB_DIR", "USER_STORE_URL")
+	if err != nil {
+		return err
+	}
+	rep, err := actions.ConvertActors(ctx, v[0], v[1], v[2])
+	if err != nil {
+		return err
+	}
+	printReport(rep)
+	heading("Try to save an e-mail in a who-did-it column (rolled back)")
+	try, err := actions.TryEmail(ctx, v[0])
+	if err != nil {
+		return err
+	}
+	if try.Accepted {
+		fmt.Printf("%s.%s accepted the e-mail: the rule is not there yet\n", try.Table, try.Column)
+	} else {
+		fmt.Printf("%s.%s refused it: %s\n", try.Table, try.Column, try.Error)
+	}
+	return nil
+}
+
+func printReport(rep actions.ConvertReport) {
+	heading("Conversion of the who-did-it columns")
+	if rep.AlreadyDone {
+		fmt.Printf("Already done: %s is recorded in schema_migration. Nothing was changed.\n", rep.Version)
+		return
+	}
+	fmt.Printf("%-16s %-12s %6s %8s %7s\n", "table", "column", "ids", "unknown", "stayed")
+	for _, c := range rep.Columns {
+		fmt.Printf("%-16s %-12s %6d %8d %7d\n", c.Table, c.Column, c.Ids, c.Unknown, c.Stayed)
+	}
+}
+
+func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "gap1" {
+		return gap1()
+	}
+	ctx := context.Background()
+	v, err := env("DATABASE_URL", "MIGRATOR_URL", "DB_DIR")
+	if err != nil {
+		return err
+	}
+	dbURL, migURL, dbDir := v[0], v[1], v[2]
 	pool, err := pgxpool.New(ctx, dbURL)
 	if err != nil {
 		return err

@@ -1,4 +1,4 @@
-.PHONY: demo up provision migrate check check-timing demo-unmarked go-demo kotlin-demo down
+.PHONY: demo up provision migrate check check-timing demo-unmarked go-demo gap1 kotlin-demo down
 
 up:
 	docker compose up -d --wait --build
@@ -27,6 +27,9 @@ check-timing:
 
 go-demo:
 	docker compose run --rm go-demo
+
+gap1:
+	docker compose run --rm go-demo gap1
 
 kotlin-demo:
 	docker compose run --rm --build kotlin-demo

@@ -15,6 +15,19 @@ services:
       timeout: 3s
       retries: 30
 
+  # Local stand-in for the user store: a separate system, reached only from inside the compose network.
+  userstore:
+    build:
+      context: .
+      dockerfile: go/Dockerfile
+    image: gdpr-poc-go
+    entrypoint: ["/userstore"]
+    healthcheck:
+      test: ["CMD", "/userstore", "-health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   # The web demo, on loopback only: it has no sign-in and can reveal data.
   # It builds the image that go-demo reuses.
   web:
@@ -25,9 +38,11 @@ services:
     entrypoint: ["/web"]
     depends_on:
       db: { condition: service_healthy }
+      userstore: { condition: service_healthy }
     environment:
       DATABASE_URL: postgres://poc_app:local_dummy_app@db:5432/gdpr_poc
       MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
+      USER_STORE_URL: http://userstore:8081
     ports:
       - "127.0.0.1:55480:8080"
     healthcheck:
@@ -43,9 +58,11 @@ services:
     profiles: ["demo"]
     depends_on:
       db: { condition: service_healthy }
+      userstore: { condition: service_healthy }
     environment:
       DATABASE_URL: postgres://poc_app:local_dummy_app@db:5432/gdpr_poc
       MIGRATOR_URL: postgres://poc_migrator:local_dummy_migrator@db:5432/gdpr_poc
+      USER_STORE_URL: http://userstore:8081
 
   kotlin-demo:
     build:

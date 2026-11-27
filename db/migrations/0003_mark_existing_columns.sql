@@ -1,7 +1,8 @@
 -- Mark two plain columns that already hold rows. The length limit moves to a column CHECK.
 -- Each step reports whether the table was rewritten: a rewrite gives it a new relfilenode.
--- The CHECK is added NOT VALID, then validated: the validation takes a lock that lets reads and
--- writes go on, while a plain ADD CONSTRAINT scans the table with every read and write blocked.
+-- The CHECK is added NOT VALID, then validated: the validation takes ShareUpdateExclusiveLock, which lets
+-- reads and writes go on (measured on PostgreSQL 18), while a plain ADD CONSTRAINT scans the table with
+-- every read and write blocked.
 
 -- A schema change that waits behind a long query makes every later query on the table wait too.
 SET LOCAL lock_timeout = '2s';

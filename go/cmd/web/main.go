@@ -1,6 +1,6 @@
 // Command web serves the slide page and the JSON endpoints behind it.
-// It has no sign-in and runs schema changes (in transactions it rolls back), so it is meant to be
-// published on loopback only. It reveals no personal value today.
+// It has no sign-in, runs schema changes and shows stored personal values in clear, so it is meant to be
+// published on loopback only.
 package main
 
 import (
@@ -16,9 +16,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"gdprpoc/internal/actions"
+	"gdprpoc/internal/personal"
 )
 
 //go:embed page.html
@@ -34,6 +36,7 @@ const addr = ":8080"
 type app struct {
 	pool          *pgxpool.Pool
 	migURL, dbDir string
+	storeURL      string
 	// Jobs run one at a time: a second click waits for the first and then runs too.
 	mu sync.Mutex
 }
@@ -58,7 +61,7 @@ func main() {
 		}
 		return v
 	}
-	dbURL, migURL, dbDir := get("DATABASE_URL"), get("MIGRATOR_URL"), get("DB_DIR")
+	dbURL, migURL, dbDir, storeURL := get("DATABASE_URL"), get("MIGRATOR_URL"), get("DB_DIR"), get("USER_STORE_URL")
 	if len(missing) > 0 {
 		log.Fatalf("set these environment variables: %s", strings.Join(missing, ", "))
 	}
@@ -66,7 +69,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("database pool: %v", err)
 	}
-	a := &app{pool: pool, migURL: migURL, dbDir: dbDir}
+	a := &app{pool: pool, migURL: migURL, dbDir: dbDir, storeURL: storeURL}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(http.ResponseWriter, *http.Request) {})
@@ -81,6 +84,9 @@ func main() {
 	mux.HandleFunc("GET /api/check/change", a.asJSON(a.change))
 	mux.HandleFunc("POST /api/check/demo", a.asJSON(a.checkDemo))
 	mux.HandleFunc("POST /api/mark-existing", a.asJSON(a.markExisting))
+	mux.HandleFunc("GET /api/actors", a.asJSON(a.actors))
+	mux.HandleFunc("POST /api/gap1/convert", a.asJSON(a.convert))
+	mux.HandleFunc("POST /api/gap1/try-email", a.asJSON(a.tryEmail))
 
 	srv := &http.Server{Addr: addr, Handler: guard(http.NewCrossOriginProtection().Handler(mux)), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("web demo on %s", addr)
@@ -130,7 +136,15 @@ func (a *app) state(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"ready": true, "personalColumns": len(inv)}, nil
+	rows, err := a.pool.Query(ctx, "SELECT version FROM schema_migration ORDER BY version")
+	if err != nil {
+		return nil, err
+	}
+	applied, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ready": true, "personalColumns": len(inv), "applied": applied}, nil
 }
 
 func (a *app) inventory(ctx context.Context) (any, error) {
@@ -152,4 +166,60 @@ func (a *app) checkDemo(ctx context.Context) (any, error) {
 
 func (a *app) markExisting(ctx context.Context) (any, error) {
 	return actions.MarkExisting(ctx, a.migURL)
+}
+
+type workOrderWho struct {
+	ID          int64   `json:"id"`
+	CreatedBy   *string `json:"createdBy"`
+	ClosedBy    *string `json:"closedBy"`
+	PerformedBy *string `json:"performedBy"`
+}
+
+func revealed(s interface {
+	IsNull() bool
+	Reveal() string
+}) *string {
+	if s.IsNull() {
+		return nil
+	}
+	v := s.Reveal()
+	return &v
+}
+
+// actors answers the work list from the catalogue, the count of values with an @ per actor column, and the
+// stored values of the work orders: the actor columns created_by and closed_by AND the typed performed_by.
+// The values are read with Reveal() so the slide can show what is stored: that is acceptable here because the
+// data is invented and the page is on loopback only. The work order columns are named here because the
+// slide contrasts a typed name with an actor; the conversion itself names none.
+func (a *app) actors(ctx context.Context) (any, error) {
+	counts, err := actions.ActorCounts(ctx, a.pool)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := a.pool.Query(ctx, "SELECT id, created_by, closed_by, performed_by FROM work_order ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	orders, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (workOrderWho, error) {
+		var o workOrderWho
+		var c, cl personal.Actor
+		var p personal.Text
+		if err := r.Scan(&o.ID, &c, &cl, &p); err != nil {
+			return o, err
+		}
+		o.CreatedBy, o.ClosedBy, o.PerformedBy = revealed(c), revealed(cl), revealed(p)
+		return o, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"query": actions.ActorQuery, "columns": counts, "workOrders": orders}, nil
+}
+
+func (a *app) convert(ctx context.Context) (any, error) {
+	return actions.ConvertActors(ctx, a.migURL, a.dbDir, a.storeURL)
+}
+
+func (a *app) tryEmail(ctx context.Context) (any, error) {
+	return actions.TryEmail(ctx, a.migURL)
 }

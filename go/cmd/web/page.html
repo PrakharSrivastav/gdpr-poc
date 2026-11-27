@@ -37,7 +37,7 @@
 <script src="static/bootstrap.bundle.min.js"></script>
 <script>
 const GAPS = [
-  { name: "Who did it" },
+  { name: "Who did it", fix: "gap1_actor_no_email.sql" },
   { name: "Contact data of other people" },
   { name: "Logs" },
   { name: "Deletion in time" },
@@ -94,7 +94,7 @@ COMMENT ON COLUMN contact_person.created_by IS 'subject=user';`;
 const MARKING_TYPES = [
   { name: "personal_text", says: "Marks text about a person: a name, an e-mail, a note." },
   { name: "personal_json", says: "Marks structured data (JSON) that may hold personal data." },
-  { name: "personal_actor", says: "Marks the user or program that acted: an id, never an e-mail or a name." },
+  { name: "personal_actor", says: "Marks the user or program that acted: an id is expected. The rule added by the gap 1 job refuses a value with an @; a name is not checked." },
 ];
 const GO_SNIPPET = "FullName personal.Text";
 const KOTLIN_SNIPPET = `@Column(columnDefinition = "personal_text")
@@ -110,7 +110,7 @@ const memory = {};     // what this page has read or done, so that going back ke
 function el(tag, props, ...children) {
   const node = document.createElement(tag);
   Object.assign(node, props || {});
-  node.append(...children.filter(c => c !== null && c !== false && c !== undefined));
+  node.append(...children.flat().filter(c => c !== null && c !== false && c !== undefined));
   return node;
 }
 
@@ -136,6 +136,17 @@ function head(kicker, title, lead, extra) {
 
 const article25 = () => el("p", { className: "small text-body-secondary mb-2" },
   el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 25(1), data protection by design" }));
+
+const article51c = () => el("p", { className: "small text-body-secondary mb-2" },
+  el("a", { href: LAW, target: "_blank", rel: "noreferrer", textContent: "GDPR Article 5(1)(c), data minimisation" }));
+
+// A value may only break after its @, never in the middle of a word.
+const breakable = v => v.includes("@") ? [v.slice(0, v.indexOf("@") + 1), el("wbr"), v.slice(v.indexOf("@") + 1)] : [v];
+
+// whoTable shows the stored who-did-it values of the work orders; a NULL is a dash.
+const whoTable = rows => table(["Id", "Created by", "Closed by", "Performed by"], rows.map(r => el("tr", {},
+  el("td", { className: "py-0 small", textContent: r.id }),
+  ...[r.createdBy, r.closedBy, r.performedBy].map(v => el("td", { className: "py-0 small" + (v === null ? " text-body-secondary" : "") }, ...(v === null ? ["–"] : breakable(v)))))));
 
 // card is a Bootstrap card with a heading.
 const card = (title, className, ...children) => el("section", { className: "card " + className },
@@ -254,13 +265,73 @@ const SCENES = [
       ];
     },
   },
+  {
+    gap: 0,
+    load: async () => { memory.actors = await call("GET", "/api/actors"); },
+    draw: () => {
+      const a = memory.actors;
+      return [
+        ...head("Gap 1 · Who did it", "Who did it: the problem, and two kinds of column",
+          "A record needs to say who did it. It does not need that person's e-mail address.", article51c()),
+        a ? el("div", { className: "row g-2" },
+          el("div", { className: "col-5" }, card("Stored now: work orders", "h-100", whoTable(a.workOrders))),
+          el("div", { className: "col-3" }, card("Two kinds of column", "h-100",
+            el("p", { className: "small mb-1", textContent: "The id of the user is enough. The e-mail address can stay in the user store, a separate system." }),
+            el("p", { className: "small mb-1", textContent: "But \"performed by\" is typed by a person. It may name someone who is no user, so a program must leave it alone." }),
+            el("p", { className: "small mb-0" }, "Two kinds, two marks: ", code("personal_actor"), " for what a program writes, ", code("personal_text"), " for what a person types."))),
+          el("div", { className: "col-4" }, card("Every column of the actor type", "h-100",
+            snippet(a.query),
+            table(["Column", "Values", "With e-mail"], a.columns.map(c => el("tr", {},
+              el("td", { className: "py-0 small", textContent: c.table + "." + c.column }),
+              el("td", { className: "py-0 small", textContent: c.values }),
+              el("td", { className: "py-0 small", textContent: c.emails })))),
+            note("This list is one query. The job in the next scene uses it as its work list.")))) : waiting(),
+      ];
+    },
+  },
+  {
+    gap: 0,
+    load: async () => { memory.actors = await call("GET", "/api/actors"); },
+    draw: () => {
+      const rep = memory.report, tried = memory.tried, a = memory.actors;
+      // The state of the database tells that the job has run, also after a reload.
+      const ran = Boolean(rep) || Boolean(state && state.applied.includes(GAPS[0].fix));
+      const counts = () => a ? table(["Column", "Values", "With an @"], a.columns.map(c => el("tr", {},
+        el("td", { className: "py-0 small text-break", textContent: c.table + "." + c.column }),
+        el("td", { className: "py-0 small", textContent: c.values }),
+        el("td", { className: "py-0 small", textContent: c.emails })))) : waiting();
+      return [
+        ...head("Gap 1 · Who did it", "The conversion, driven by the marks",
+          "The job asks the catalogue for every column of the actor type and replaces each e-mail with the user's id.", article51c()),
+        el("div", { className: "row g-2" },
+          el("div", { className: "col-5" }, card("1. The job", "h-100",
+            el("div", { className: "mb-2" }, actButton("Convert the e-mails to ids", async () => { memory.report = await call("POST", "/api/gap1/convert"); memory.tried = null; memory.actors = await call("GET", "/api/actors"); })),
+            !ran ? quietText("Not run yet.") : rep && !rep.alreadyDone ? table(["Column", "Ids", "Unknown", "Stayed"], rep.columns.map(c => el("tr", {},
+              el("td", { className: "py-0 small text-break", textContent: c.table + "." + c.column }),
+              ...[c.ids, c.unknown, c.stayed].map(v => el("td", { className: "py-0 small", textContent: v })))))
+              : [note(rep ? "Already done. Nothing was changed." : "The job has run. A second run changes nothing."), counts()],
+            rep && !rep.alreadyDone && note("Ids: now the user's id. Unknown: no user of that tenant (a company that uses the app) has that e-mail, for example a person who has left. An e-mail that belongs to two users is never made unknown: the job stops instead."),
+            ran && note("Rule: no value with an @. The database tested every stored value against it and none holds an @. The rule stands in for \"no e-mail\": an id that holds an @ would be refused, and a name would pass."),
+            note("When a screen needs the e-mail, it asks the user store."))),
+          el("div", { className: "col-7" },
+            card("The same rows now", "mb-2", memory.actors ? whoTable(memory.actors.workOrders) : waiting()),
+            card("2. Try to save an e-mail", "",
+              actButton("Try to save an e-mail", async () => { memory.tried = await call("POST", "/api/gap1/try-email"); }),
+              tried && el("div", { className: "small border rounded p-2 text-break " + (tried.accepted ? "bg-warning-subtle" : "bg-success-subtle border-success") },
+                el("div", { textContent: tried.table + "." + tried.column + (tried.accepted ? " accepted the e-mail." : " refused it:") }),
+                el("div", { textContent: tried.accepted ? "The rule is not there yet." : tried.error })),
+              tried && note("This was a test. Nothing was saved.")))),
+      ];
+    },
+  },
 ];
 
 function render() {
   const scene = SCENES[current];
+  const shown = g => Boolean(g.fix && state && state.applied.includes(g.fix));
   document.getElementById("strip").replaceChildren(...GAPS.map((g, i) => el("li", { className: "col" }, el("div", {
-    className: "alert alert-secondary small h-100 mb-0 py-1 px-2" + (scene.gap === i ? " border-3 border-primary" : "") },
-    el("b", { textContent: (i + 1) + ". " + g.name })))));
+    className: "alert " + (shown(g) ? "alert-success" : "alert-secondary") + " small h-100 mb-0 py-1 px-2" + (scene.gap === i ? " border-3 border-primary" : "") },
+    el("b", { textContent: (i + 1) + ". " + g.name + (shown(g) ? " ✓ shown" : "") })))));
   document.getElementById("scene").replaceChildren(...scene.draw().flat().filter(Boolean));
   document.getElementById("slide").textContent = "Scene " + (current + 1) + " of " + SCENES.length;
   document.getElementById("back").disabled = busy || current === 0;

@@ -60,7 +60,7 @@ fun main() {
     val secretEmail = "test.person@example.invalid"
     em.transaction.begin()
     try {
-        val contact = ContactPerson(1, PersonalText(secret), PersonalText(secretEmail), PersonalActor("noor.planner@example.invalid"))
+        val contact = ContactPerson(1, PersonalText(secret), PersonalText(secretEmail), PersonalActor("u-9001"))
         em.persist(contact)
         em.flush()
         em.clear()
@@ -91,6 +91,30 @@ fun main() {
         .setParameter("e", secretEmail).singleResult as Number
     expect(left.toInt() == 0, "the written contact was rolled back")
     em.close()
+
+    heading("f. An e-mail saved as createdBy")
+    val em2 = emf.createEntityManager()
+    val ruleThere = (em2.createNativeQuery(
+        "select count(*) from pg_constraint c join pg_type t on t.oid = c.contypid where t.typname = 'personal_actor' and c.convalidated"
+    ).singleResult as Number).toInt() > 0
+    em2.transaction.begin()
+    val refused = try {
+        em2.persist(ContactPerson(1, PersonalText("Test Person"), null, PersonalActor("someone@example.invalid")))
+        em2.flush()
+        null
+    } catch (e: Exception) {
+        generateSequence<Throwable>(e) { it.cause }.last().message
+    } finally {
+        em2.transaction.rollback()
+        em2.close()
+    }
+    if (ruleThere) {
+        println("Database message: $refused")
+        expect(refused != null, "the database refused an e-mail as createdBy")
+    } else {
+        println("The rule is not there yet: run make gap1. The database accepts the e-mail for now (rolled back).")
+        expect(refused == null, "before the rule exists the e-mail is accepted")
+    }
     emf.close()
 
     if (failures.isNotEmpty()) {
