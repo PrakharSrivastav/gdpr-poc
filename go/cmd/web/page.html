@@ -109,8 +109,20 @@ COMMENT ON COLUMN contact_person.created_by IS 'subject=user';`;
 const MARKING_TYPES = [
   { name: "personal_text", says: "Marks text about a person: a name, an e‑mail, a note." },
   { name: "personal_json", says: "Marks structured data (JSON) that may hold personal data." },
-  { name: "personal_actor", says: "Marks the user or program that acted: an id is expected. The rule added by the gap 1 job refuses a value with an @; a name is not checked." },
+  { name: "personal_actor", says: "Marks the user or program that acted: an id is expected." },
 ];
+// The four answers of the scene "The mark". Go demo and Kotlin demo are the proof: make go-demo, make kotlin-demo.
+const CHANGE_FIRST = [
+  ["a", "Code that writes its own SQL: yes. A marked column is still text, so plain strings keep working; typed marks can follow, field by field. (Go demo)"],
+  ["b", "Code that checks its classes against the database at start-up, such as Hibernate with validation: one annotation per marked field, in the same release. (Kotlin demo)"],
+  ["c", "A length limit on the old type, such as 100 characters, is not carried by the marking type: keep it with a rule on the column."],
+  ["d", "Only the plain marks are free. A rule on a type (no e-mail in who-did-it fields, the encrypted type) needs its conversion first."],
+];
+// The web server cannot run Kotlin: the lines below are what make kotlin-demo prints in its step b and b2.
+const KOTLIN_FIRST = `before  @Column(name = "full_name") var fullName: String
+after   @Column(name = "full_name",
+                columnDefinition = "personal_text") var fullName: String`;
+const KOTLIN_REFUSAL = "Start-up refuses the first: Schema validation: wrong column type encountered in column [full_name] in table [contact_person]; found [personal_text (Types#DISTINCT)], but expecting [varchar(255) (Types#VARCHAR)]";
 const GO_SNIPPET = "FullName personal.Text";
 const KOTLIN_SNIPPET = `@Column(columnDefinition = "personal_text")
 @Convert(converter = PersonalTextConverter::class)
@@ -204,6 +216,14 @@ const whoTable = rows => table(["Id", "Created by", "Closed by", "Performed by"]
   el("td", { className: "py-0 small", textContent: r.id }),
   ...[r.createdBy, r.closedBy, r.performedBy].map(v => el("td", { className: "py-0 small" + (v === null ? " text-body-secondary" : "") }, ...(v === null ? ["–"] : breakable(v)))))));
 
+// viewBox shows the view as the database prints it. A line breaks only at an AND or after the first argument of a
+// call, where it changes no meaning, so the box needs no sideways scroll; pre-wrap is the last resort for a long line.
+const viewBox = view => {
+  const box = snippet(view.trim().replace(/ AND /g, "\n        AND ").replace(/("?\w+"?)\(([^(),]+), /g, "$1($2,\n        "));
+  Object.assign(box.style, { fontSize: "0.7em", lineHeight: 1.15, whiteSpace: "pre-wrap" });
+  return box;
+};
+
 // card is a Bootstrap card with a heading.
 const card = (title, className, ...children) => el("section", { className: "card " + className },
   el("div", { className: "card-body py-2 px-3" }, el("h2", { className: "card-title h6 fw-bold", textContent: title }), ...children));
@@ -249,18 +269,33 @@ const SCENES = [
     ],
   },
   {
-    draw: () => [
-      ...head("The mark", "The mark", "The same table, created with marking types and notes.", article25()),
-      el("div", { className: "row g-3" },
-        el("div", { className: "col-6" }, snippet(MARKED_TABLE)),
-        el("div", { className: "col-6" },
-          el("ul", { className: "list-unstyled mb-2" }, ...MARKING_TYPES.map(t => el("li", { className: "mb-1" },
-            el("code", { className: "fw-bold text-primary-emphasis", textContent: t.name }), " " + t.says))),
-          el("p", { className: "mb-2" }, "A column without personal data says so too: ", code("COMMENT ON COLUMN work_order.status IS 'personal=no'")),
-          el("h2", { className: "h6 fw-bold mb-1", textContent: "In Go" }), snippet(GO_SNIPPET),
-          el("h2", { className: "h6 fw-bold mt-2 mb-1", textContent: "In Kotlin" }), snippet(KOTLIN_SNIPPET))),
-      el("p", { className: "fw-semibold mt-2 mb-0", textContent: "A marking type changes nothing about how the value is stored, so a team can start today." }),
-    ],
+    draw: () => {
+      const plain = memory.plain;
+      const table = snippet(MARKED_TABLE);
+      table.style.fontSize = "0.72em"; // the longest line must fit the column with no sideways scroll
+      return [
+        ...head("The mark", "The mark", "The same table, created with marking types and notes.", article25()),
+        el("div", { className: "row g-3" },
+          el("div", { className: "col-5" }, table),
+          el("div", { className: "col-7" },
+            el("ul", { className: "list-unstyled mb-2" }, ...MARKING_TYPES.map(t => el("li", { className: "mb-1" },
+              el("code", { className: "fw-bold text-primary-emphasis", textContent: t.name }), " " + t.says))),
+            el("p", { className: "mb-2" }, "Without personal data: ", code("COMMENT ON COLUMN work_order.status IS 'personal=no'")),
+            el("div", { className: "row g-2" },
+              el("div", { className: "col-4" }, el("h2", { className: "h6 fw-bold mb-1", textContent: "In Go" }), snippet(GO_SNIPPET)),
+              el("div", { className: "col-8" }, el("h2", { className: "h6 fw-bold mb-1", textContent: "In Kotlin" }), snippet(KOTLIN_SNIPPET))))),
+        card("Can the database change first? Proof: make go-demo and make kotlin-demo", "mt-2",
+          el("ul", { className: "list-unstyled small mb-1" }, ...CHANGE_FIRST.map(([k, t]) => el("li", {}, el("b", { textContent: k + ". " }), t))),
+          el("div", { className: "row g-3" },
+            el("div", { className: "col-5" },
+              actButton("Try plain Go code on a marked field", async () => { memory.plain = await call("POST", "/api/plain-go"); }),
+              !plain ? quietText("Not run yet. It runs in a transaction that is rolled back.") : [
+                note("No type of the code, only plain strings. Read back: " + plain[0].read + "."),
+                note("After an UPDATE: " + plain[0].afterUpdate + ". JSON as a string: " + plain[0].extra + ". Same as written, both query modes: " + (plain.every(m => m.same) ? "yes" : "NO") + "."),
+              ]),
+            el("div", { className: "col-7" }, snippet(KOTLIN_FIRST), note(KOTLIN_REFUSAL)))),
+      ];
+    },
   },
   {
     gap: 4,
@@ -271,7 +306,8 @@ const SCENES = [
       memory.inventory ? el("div", { className: "row g-3" },
         el("div", { className: "col-5" },
           el("h2", { className: "h6 fw-bold mb-1", textContent: "The query" }), snippet(memory.inventory.query),
-          note("The view behind it is built from pg_attribute, pg_class, pg_namespace, pg_type and pg_description.")),
+          note("The view behind it is built from pg_attribute, pg_class, pg_namespace, pg_type and pg_description."),
+          el("h2", { className: "h6 fw-bold mt-2 mb-1", textContent: "The view" }), viewBox(memory.inventory.view)),
         el("div", { className: "col-7" },
           table(["Table", "Column", "Kind", "Whose data"], memory.inventory.rows.map(r => el("tr", {},
             ...[r.table, r.column, r.kind, r.subject].map(v => el("td", { className: "py-0 small", textContent: v }))))))) : waiting(),

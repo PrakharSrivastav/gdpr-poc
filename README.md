@@ -21,10 +21,13 @@ Then open http://127.0.0.1:55480. The page answers on this computer only. Use th
 
 The page has 15 scenes. The last column says which buttons change data; `make demo` puts the data back.
 
+The database can be marked first. Code that writes its own SQL keeps working with plain strings (`make go-demo`, step 2). Code that checks its classes against the database at start-up needs one `@Column(columnDefinition = "personal_text")` per marked field in the same release, and the field may stay a String (`make kotlin-demo`, steps b and b2). A length limit on the old type stays with a rule on the column, and a rule on a type needs its conversion first.
+
 | Scenes | Show | Buttons |
 |---|---|---|
-| 1 to 3 | The idea: a table with no marks, the same table with marks | none |
-| 4 to 6 | One list of marked fields, the check on a new column, marking a table that holds rows | the check and the marking run on made-up changes and are rolled back or removed again |
+| 1 and 2 | The idea: a table with no marks | none |
+| 3 | The same table with marks, and what the code needs when the database is marked first | **Try plain Go code on a marked field** runs in a transaction that is rolled back |
+| 4 to 6 | One list of marked fields and the definition of its view, the check on a new column, marking a table that holds rows | the check and the marking run on made-up changes and are rolled back or removed again |
 | 7 and 8 | Gap 1, who did it: e-mails in who-did-it columns become user ids | **Convert the e-mails to ids** changes data |
 | 9 and 10 | Gap 2, contact data of other people: one level on one kind (an encrypted identity number) | **Record the decision and encrypt** changes data; **Reveal one value** writes an audit line |
 | 11 and 12 | The trail of changes and its archive | **Change a contact person**, **Run the daily export** and **A customer leaves** change data |

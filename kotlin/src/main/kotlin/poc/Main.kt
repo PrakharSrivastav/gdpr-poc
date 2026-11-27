@@ -43,6 +43,19 @@ fun main() {
     }
     expect(unmarked != null, "validation failed for the entity without columnDefinition")
 
+    heading("b2. The annotation alone, the field stays a String")
+    val annotatedFactory = runCatching { bootstrap(ContactPersonAnnotated::class.java) }
+    expect(annotatedFactory.isSuccess, "validation passed for a String field with columnDefinition = \"personal_text\"")
+    annotatedFactory.getOrNull()?.let { factory ->
+        val plainEm = factory.createEntityManager()
+        val id = (plainEm.createNativeQuery("select min(id) from field_service.contact_person").singleResult as Number).toLong()
+        val plain = plainEm.find(ContactPersonAnnotated::class.java, id)
+        println("Read as a plain String: ${plain.fullName}")
+        expect(plain.fullName.isNotBlank() && plain.fullName != "***", "a plain String field reads the stored value")
+        plainEm.close()
+        factory.close()
+    }
+
     heading("c. Inventory from the view personal_data_inventory")
     val em = emf.createEntityManager()
     @Suppress("UNCHECKED_CAST")

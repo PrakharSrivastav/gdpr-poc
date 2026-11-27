@@ -91,6 +91,7 @@ func main() {
 	mux.HandleFunc("GET /api/check/change", a.asJSON(a.change))
 	mux.HandleFunc("POST /api/check/demo", a.asJSON(a.checkDemo))
 	mux.HandleFunc("POST /api/mark-existing", a.asJSON(a.markExisting))
+	mux.HandleFunc("POST /api/plain-go", a.asJSON(a.plainGo))
 	mux.HandleFunc("GET /api/actors", a.asJSON(a.actors))
 	mux.HandleFunc("POST /api/gap1/convert", a.asJSON(a.convert))
 	mux.HandleFunc("POST /api/gap1/try-email", a.asJSON(a.tryEmail))
@@ -193,7 +194,12 @@ func (a *app) inventory(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"query": actions.InventoryQuery, "rows": rows}, nil
+	// Read from the catalogue each time, so the page shows the view as installed.
+	var view string
+	if err := a.pool.QueryRow(ctx, "SELECT pg_get_viewdef('personal_data_inventory'::regclass, true)").Scan(&view); err != nil {
+		return nil, err
+	}
+	return map[string]any{"query": actions.InventoryQuery, "view": view, "rows": rows}, nil
 }
 
 func (a *app) change(context.Context) (any, error) {
@@ -207,6 +213,10 @@ func (a *app) checkDemo(ctx context.Context) (any, error) {
 
 func (a *app) markExisting(ctx context.Context) (any, error) {
 	return actions.MarkExisting(ctx, a.migURL)
+}
+
+func (a *app) plainGo(ctx context.Context) (any, error) {
+	return actions.PlainStrings(ctx, a.pool)
 }
 
 type workOrderWho struct {

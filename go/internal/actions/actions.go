@@ -270,6 +270,79 @@ func RoundTrip(ctx context.Context, pool *pgxpool.Pool) (RoundTripResult, error)
 	return res, nil
 }
 
+// PlainResult is what code with its own SQL and plain Go strings does on marked columns, in one query mode.
+type PlainResult struct {
+	Mode        string `json:"mode"`
+	Read        string `json:"read"`        // the three values read back, and the NULL, as plain strings
+	AfterUpdate string `json:"afterUpdate"` // full_name after an UPDATE with a plain string
+	Extra       string `json:"extra"`       // the personal_json value read as a plain string
+	Same        bool   `json:"same"`        // every value read back equals the value written
+}
+
+// PlainStrings runs the round trip of RoundTrip with no type of package personal, once per query mode, each in
+// a transaction that is rolled back. The pool's own settings give the first mode; the second is the simple
+// protocol, which sends every value as text.
+func PlainStrings(ctx context.Context, pool *pgxpool.Pool) ([]PlainResult, error) {
+	cfg := pool.Config().ConnConfig.Copy()
+	var out []PlainResult
+	for _, m := range []struct {
+		name string
+		mode pgx.QueryExecMode
+	}{{"default (prepared statements)", pgx.QueryExecModeCacheStatement}, {"simple protocol (text)", pgx.QueryExecModeSimpleProtocol}} {
+		cfg.DefaultQueryExecMode = m.mode
+		res, err := plainStrings(ctx, cfg, m.name)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", m.name, err)
+		}
+		out = append(out, res)
+	}
+	return out, nil
+}
+
+func plainStrings(ctx context.Context, cfg *pgx.ConnConfig, mode string) (PlainResult, error) {
+	res := PlainResult{Mode: mode}
+	conn, err := pgx.ConnectConfig(ctx, cfg)
+	if err != nil {
+		return res, err
+	}
+	defer conn.Close(ctx)
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback(ctx)
+
+	var id int64
+	if err = tx.QueryRow(ctx, `INSERT INTO contact_person (tenant_id, full_name, email, created_by)
+	                        VALUES (1, $1, $2, $3) RETURNING id`, writtenName, writtenEmail, writtenActor).Scan(&id); err != nil {
+		return res, fmt.Errorf("insert contact_person: %w", err)
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO work_order (tenant_id, contact_person_id, title, status, extra, created_by)
+	                          VALUES (1, $1, 'Plain strings', 'open', $2, $3)`, id, writtenExtra, writtenActor); err != nil {
+		return res, fmt.Errorf("insert work_order: %w", err)
+	}
+	var name, email, createdBy string
+	var updatedBy *string
+	if err = tx.QueryRow(ctx, "SELECT full_name, email, created_by, updated_by FROM contact_person WHERE id = $1", id).
+		Scan(&name, &email, &createdBy, &updatedBy); err != nil {
+		return res, fmt.Errorf("read contact_person: %w", err)
+	}
+	const updated = "Pat Updated"
+	if _, err = tx.Exec(ctx, "UPDATE contact_person SET full_name = $1 WHERE id = $2", updated, id); err != nil {
+		return res, fmt.Errorf("update contact_person: %w", err)
+	}
+	if err = tx.QueryRow(ctx, "SELECT full_name FROM contact_person WHERE id = $1", id).Scan(&res.AfterUpdate); err != nil {
+		return res, fmt.Errorf("read the updated name: %w", err)
+	}
+	if err = tx.QueryRow(ctx, "SELECT extra FROM work_order WHERE contact_person_id = $1", id).Scan(&res.Extra); err != nil {
+		return res, fmt.Errorf("read work_order: %w", err)
+	}
+	res.Read = fmt.Sprintf("%s, %s, %s, updated_by NULL: %v", name, email, createdBy, updatedBy == nil)
+	res.Same = name == writtenName && email == writtenEmail && createdBy == writtenActor && updatedBy == nil &&
+		res.AfterUpdate == updated && res.Extra == writtenExtra
+	return res, nil
+}
+
 func (r RoundTripResult) Text() string {
 	return fmt.Sprintf("read back as personal.Text, personal.JSON and personal.Actor; printed with %%v: %v %v %v %v\n"+
 		"every value equals the value written: %v\n"+

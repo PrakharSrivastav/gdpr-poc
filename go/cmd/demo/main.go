@@ -370,6 +370,17 @@ func run() error {
 	if !rt.Same || !rt.NullKept {
 		return fmt.Errorf("the round trip changed a value")
 	}
+	plain, err := actions.PlainStrings(ctx, pool)
+	if err != nil {
+		return fmt.Errorf("plain strings: %w", err)
+	}
+	fmt.Println("\nthe same with plain Go strings and hand-written SQL, no type of package personal (rolled back):")
+	for _, p := range plain {
+		fmt.Printf("  %s: insert, read, update and read of personal_json as a string: %v\n    read back: %s\n    after update: %s, extra: %s\n", p.Mode, p.Same, p.Read, p.AfterUpdate, p.Extra)
+		if !p.Same {
+			return fmt.Errorf("plain strings changed a value in mode %s", p.Mode)
+		}
+	}
 
 	heading("3. Log a marked value")
 	logs, err := actions.MaskedLogging(ctx, pool)

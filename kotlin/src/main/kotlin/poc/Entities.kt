@@ -42,6 +42,13 @@ class WorkOrder(
     override fun toString() = "WorkOrder(id=$id, title=$title, performedBy=$performedBy, extra=$extra)"
 }
 
+// Same table, the annotation alone: the field stays a String, with no wrapper type and no converter.
+@Entity(name = "ContactPersonAnnotated")
+@Table(name = "contact_person")
+class ContactPersonAnnotated(@Column(name = "full_name", columnDefinition = "personal_text") var fullName: String) {
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long? = null
+}
+
 // Same table as ContactPerson, but full_name has no columnDefinition: validation must fail.
 @Entity(name = "ContactPersonUnmarked")
 @Table(name = "contact_person")
