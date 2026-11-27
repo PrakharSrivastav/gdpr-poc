@@ -196,9 +196,13 @@ func withRan(v any, ran []actions.Ran) (any, error) {
 // refusal answers a refusal as 200 with a "refused" text: it is an expected answer, not a failure.
 func refusal(res any, err error) (any, error) {
 	if errors.Is(err, actions.ErrRefused) {
-		return map[string]string{"refused": err.Error()}, nil
+		return refused(err.Error())
 	}
 	return res, err
+}
+
+func refused(msg string) (any, error) {
+	return map[string]string{"refused": msg}, nil
 }
 
 // state is ready only when the migrations have run, so the page can tell "database not ready" from an error.
@@ -331,12 +335,12 @@ func (a *app) tryReadable(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.TryReadable(ctx, a.migURL)
 }
 
-// reveal answers a refusal as 200 with a "refused" text, like every handler that can refuse.
+// reveal: a non-number row is refused here, before any database work.
 func (a *app) reveal(ctx context.Context, r *http.Request) (any, error) {
 	q := r.URL.Query()
 	row, err := strconv.ParseInt(q.Get("row"), 10, 64)
 	if err != nil {
-		return map[string]string{"refused": "the row must be a number"}, nil
+		return refused("the row must be a number")
 	}
 	key, err := personal.LoadKey(a.keyPath)
 	if err != nil {
@@ -359,7 +363,7 @@ func (a *app) retention(ctx context.Context, _ *http.Request) (any, error) {
 	return map[string]any{"rules": rules, "noDecision": none, "keptElsewhere": kept, "placeholder": actions.StripPlaceholder}, nil
 }
 
-// retentionRun applies the rules for real. asOf is the demo aid; a bad date is answered as 200 with "refused", like reveal.
+// retentionRun applies the rules for real. asOf is the demo aid.
 // The answer holds no value of a marked field: a run is no read event, and the page must not make one.
 func (a *app) retentionRun(ctx context.Context, r *http.Request) (any, error) {
 	rep, err := actions.Retention(ctx, a.migURL, r.URL.Query().Get("asOf"), true)
@@ -388,12 +392,12 @@ type searchRequest struct {
 	Purpose string `json:"purpose"`
 }
 
-// search answers a refusal as 200 with a "refused" text, like reveal. The customer is the one of the demo user: a
-// request cannot name another.
+// search: the customer is the one of the demo user: a request cannot name another.
 func (a *app) search(ctx context.Context, r *http.Request) (any, error) {
 	var in searchRequest
+	// A nil writer: an oversize body is answered as "refused" below, not by closing the connection.
 	if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4096)).Decode(&in); err != nil {
-		return map[string]string{"refused": "the search is a JSON body with table, column, text and purpose"}, nil
+		return refused("the search is a JSON body with table, column, text and purpose")
 	}
 	return refusal(actions.Search(ctx, a.pool, actions.DemoTenant, actions.DemoUser, in.Table, in.Column, in.Text, in.Purpose))
 }
@@ -438,11 +442,10 @@ func (a *app) archive(ctx context.Context, _ *http.Request) (any, error) {
 	return actions.ReadArchive(ctx, a.pool, a.archiveDir)
 }
 
-// export answers a bad keepDays as 200 with a "refused" text, like reveal.
 func (a *app) export(ctx context.Context, r *http.Request) (any, error) {
 	days, err := strconv.Atoi(r.URL.Query().Get("keepDays"))
 	if err != nil || days < 0 {
-		return map[string]string{"refused": "keepDays must be a number of days, zero or more"}, nil
+		return refused("keepDays must be a number of days, zero or more")
 	}
 	return actions.ExportTrail(ctx, a.migURL, a.archiveDir, days)
 }
@@ -450,7 +453,7 @@ func (a *app) export(ctx context.Context, r *http.Request) (any, error) {
 func (a *app) leave(ctx context.Context, r *http.Request) (any, error) {
 	tenant, err := strconv.ParseInt(r.URL.Query().Get("tenant"), 10, 64)
 	if err != nil {
-		return map[string]string{"refused": "the customer must be a number"}, nil
+		return refused("the customer must be a number")
 	}
 	return refusal(actions.LeaveArchive(ctx, a.archiveDir, tenant))
 }
